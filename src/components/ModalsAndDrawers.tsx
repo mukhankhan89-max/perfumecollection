@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   X,
   Heart,
@@ -9,6 +9,10 @@ import {
   Check,
   Sparkles,
   PackageCheck,
+  MessageCircle,
+  Copy,
+  ExternalLink,
+  AlertCircle,
 } from 'lucide-react';
 import {
   Fragrance,
@@ -17,6 +21,13 @@ import {
   formatPrice,
 } from '../data/fragrances';
 import { FragranceVisual } from './AuraVisuals';
+import {
+  CheckoutCustomerInfo,
+  buildWhatsAppOrderUrl,
+  calculateOrderPricing,
+  formatWhatsAppOrderMessage,
+  isWhatsAppBusinessNumberConfigured,
+} from '../config/whatsapp';
 
 export interface BagItem {
   key: string;
@@ -261,24 +272,96 @@ export function ShoppingBagDrawer({
   onRemoveItem: (key: string) => void;
   onPlaceOrder: (order: OrderRecord) => void;
 }) {
-  const [step, setStep] = useState<'bag' | 'checkout' | 'confirmed'>('bag');
+  const [step, setStep] = useState<'bag' | 'checkout' | 'whatsapp-ready' | 'confirmed'>('bag');
   const [fullName, setFullName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [postalCode, setPostalCode] = useState('');
+  const [notes, setNotes] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<'fullName' | 'phoneNumber' | 'whatsappNumber' | 'email' | 'address' | 'city', string>>
+  >({});
+  const [preparedWhatsApp, setPreparedWhatsApp] = useState<{
+    url: string;
+    message: string;
+    orderNumber: string;
+    customerName: string;
+    city: string;
+    itemsSummary: string;
+    grandTotalUsd: number;
+    isNumberConfigured: boolean;
+  } | null>(null);
+  const [copiedMessage, setCopiedMessage] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const whatsappLaunchLinkRef = useRef<HTMLAnchorElement>(null);
 
   if (!isOpen) return null;
 
-  const subtotalUsd = items.reduce((sum, item) => sum + item.unitPriceUsd * item.quantity, 0);
-  const qualifiesForTrio = subtotalUsd >= 200;
+  const pricing = calculateOrderPricing(items);
+  const subtotalUsd = pricing.subtotalUsd;
+  const qualifiesForTrio = pricing.qualifiesForDiscoveryGift;
   const remainingForTrio = Math.max(0, 200 - subtotalUsd);
 
-  const handleConfirmOrder = (e: React.FormEvent) => {
+  const validateCheckoutForm = (): boolean => {
+    const errors: Partial<
+      Record<'fullName' | 'phoneNumber' | 'whatsappNumber' | 'email' | 'address' | 'city', string>
+    > = {};
+
+    const cleanName = fullName.trim();
+    const phoneDigits = phoneNumber.replace(/\D/g, '');
+    const waDigits = whatsappNumber.replace(/\D/g, '');
+    const cleanEmail = email.trim();
+    const cleanAddress = address.trim();
+    const cleanCity = city.trim();
+
+    if (cleanName.length < 2) {
+      errors.fullName = 'Please enter your full name.';
+    }
+    if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+      errors.phoneNumber = 'Please enter a valid phone number (7–15 digits).';
+    }
+    if (whatsappNumber.trim() && (waDigits.length < 7 || waDigits.length > 15)) {
+      errors.whatsappNumber = 'Please enter a valid WhatsApp number or leave blank to use your phone number.';
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errors.email = 'Please enter a valid email address.';
+    }
+    if (cleanAddress.length < 5) {
+      errors.address = 'Please enter your complete delivery address.';
+    }
+    if (cleanCity.length < 2) {
+      errors.city = 'Please enter your delivery city.';
+    }
+
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handlePrepareWhatsAppCheckout = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || items.length === 0) return;
+
+    if (!validateCheckoutForm()) {
+      return;
+    }
+
     setSubmitting(true);
+
+    const customer: CheckoutCustomerInfo = {
+      fullName,
+      phoneNumber,
+      whatsappNumber,
+      email,
+      address,
+      city,
+      postalCode,
+      notes,
+    };
+
     const orderNum = `AN-${Math.floor(1000 + Math.random() * 9000)}`;
     const summary = items
       .map((item) =>
@@ -288,30 +371,73 @@ export function ShoppingBagDrawer({
       )
       .join(', ');
 
-    const record: OrderRecord = {
+    const message = formatWhatsAppOrderMessage(customer, items, currency, pricing);
+    const url = buildWhatsAppOrderUrl(message);
+    const configured = isWhatsAppBusinessNumberConfigured();
+
+    setPreparedWhatsApp({
+      url,
+      message,
       orderNumber: orderNum,
+      customerName: fullName.trim(),
+      city: city.trim(),
+      itemsSummary: summary,
+      grandTotalUsd: pricing.grandTotalUsd,
+      isNumberConfigured: configured,
+    });
+    setCopiedMessage(false);
+    setStep('whatsapp-ready');
+
+    // Open WhatsApp directly using genuine anchor click within user gesture (avoids window.open blockers)
+    if (whatsappLaunchLinkRef.current) {
+      whatsappLaunchLinkRef.current.href = url;
+      whatsappLaunchLinkRef.current.click();
+    }
+
+    window.setTimeout(() => {
+      setSubmitting(false);
+    }, 350);
+  };
+
+  const handleMarkSentInWhatsApp = () => {
+    if (!preparedWhatsApp) return;
+    const record: OrderRecord = {
+      orderNumber: preparedWhatsApp.orderNumber,
       date: new Date().toLocaleDateString('en-US', {
         month: 'short',
         day: '2-digit',
         year: 'numeric',
       }),
-      customerName: fullName,
-      city,
-      totalUsd: subtotalUsd,
-      status: 'Confirmed — Preparing at Place Vendôme',
-      itemsSummary: summary,
+      customerName: preparedWhatsApp.customerName,
+      city: preparedWhatsApp.city,
+      totalUsd: preparedWhatsApp.grandTotalUsd,
+      status: 'Sent via WhatsApp — Awaiting Boutique Confirmation',
+      itemsSummary: preparedWhatsApp.itemsSummary,
     };
+    setConfirmedOrder(record);
+    onPlaceOrder(record);
+    setStep('confirmed');
+  };
 
-    window.setTimeout(() => {
-      setSubmitting(false);
-      setConfirmedOrder(record);
-      onPlaceOrder(record);
-      setStep('confirmed');
-    }, 350);
+  const handleCopyMessage = async () => {
+    if (!preparedWhatsApp) return;
+    try {
+      await navigator.clipboard.writeText(preparedWhatsApp.message);
+      setCopiedMessage(true);
+      window.setTimeout(() => setCopiedMessage(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
   };
 
   const resetAndClose = () => {
-    setStep('bag');
+    if (step === 'confirmed') {
+      setStep('bag');
+      setConfirmedOrder(null);
+      setPreparedWhatsApp(null);
+    } else if (step === 'whatsapp-ready') {
+      setStep('bag');
+    }
     onClose();
   };
 
@@ -322,18 +448,33 @@ export function ShoppingBagDrawer({
       aria-modal="true"
       aria-label="Shopping Bag"
     >
+      {/* Hidden anchor used to launch official WhatsApp link synchronously on submit without window.open */}
+      <a
+        ref={whatsappLaunchLinkRef}
+        href="#whatsapp-checkout"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+      >
+        Open WhatsApp
+      </a>
+
       <div className="bg-[#080704] border-l border-[#2d251b] w-full max-w-md h-full flex flex-col justify-between shadow-2xl">
         {/* Drawer Header */}
-        <div className="px-6 py-5 border-b border-[#26221d] flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-xl text-[#f5efe6]">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-[#26221d] flex items-center justify-between shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-display text-lg sm:text-xl text-[#f5efe6] truncate">
               {step === 'bag'
                 ? 'Your Acquisition Bag'
                 : step === 'checkout'
-                ? 'Express Dispatch Details'
-                : 'Order Confirmed'}
+                ? 'Checkout Information'
+                : step === 'whatsapp-ready'
+                ? 'Send Order via WhatsApp'
+                : 'Order Recorded'}
             </h2>
-            <p className="text-[10px] uppercase tracking-widest text-[#9e8f76] mt-0.5">
+            <p className="text-[10px] uppercase tracking-widest text-[#9e8f76] mt-0.5 truncate">
               18 Place Vendôme · Worldwide Courier
             </p>
           </div>
@@ -341,14 +482,14 @@ export function ShoppingBagDrawer({
             type="button"
             onClick={resetAndClose}
             aria-label="Close shopping bag"
-            className="p-2 text-[#9e8f76] hover:text-[#efb75a] transition-colors"
+            className="p-2 text-[#9e8f76] hover:text-[#efb75a] transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Drawer Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
           {step === 'confirmed' && confirmedOrder ? (
             <div className="py-6 space-y-5">
               <div className="w-12 h-12 rounded-full bg-[#efb75a]/15 text-[#efb75a] flex items-center justify-center">
@@ -356,30 +497,30 @@ export function ShoppingBagDrawer({
               </div>
               <div className="space-y-1">
                 <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold">
-                  Order #{confirmedOrder.orderNumber} Confirmed
+                  Order #{confirmedOrder.orderNumber} Recorded
                 </p>
                 <h3 className="font-display text-2xl text-[#f5efe6]">
-                  Preparing Your Shipment
+                  Thank You, {confirmedOrder.customerName}
                 </h3>
                 <p className="text-sm text-[#c9bea9] font-light">
-                  Thank you, {confirmedOrder.customerName}. Your flacons are being hand-checked and
-                  packed in our Place Vendôme vault for express dispatch to {confirmedOrder.city}.
+                  Your WhatsApp order details for {confirmedOrder.city} have been saved in your Client
+                  Vault. Our Paris concierge will confirm your dispatch directly on WhatsApp.
                 </p>
               </div>
               <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-4 space-y-2 text-xs">
-                <div className="flex justify-between text-[#9e8f76]">
+                <div className="flex justify-between gap-3 text-[#9e8f76]">
                   <span>Items</span>
                   <span className="text-[#f5efe6] text-right">{confirmedOrder.itemsSummary}</span>
                 </div>
                 <div className="flex justify-between text-[#9e8f76]">
-                  <span>Total Paid</span>
+                  <span>Order Total</span>
                   <span className="text-[#efb75a] font-semibold tabular-nums">
                     {formatPrice(confirmedOrder.totalUsd, currency)}
                   </span>
                 </div>
                 <div className="flex justify-between text-[#9e8f76]">
-                  <span>Complimentary Gift</span>
-                  <span className="text-[#f5efe6]">Discovery Trio Included</span>
+                  <span>Status</span>
+                  <span className="text-[#f5efe6] text-right">Sent via WhatsApp</span>
                 </div>
               </div>
               <button
@@ -390,85 +531,6 @@ export function ShoppingBagDrawer({
                 Return to Collection
               </button>
             </div>
-          ) : step === 'checkout' ? (
-            <form id="checkout-form" onSubmit={handleConfirmOrder} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                  Recipient Full Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Julien Moreau"
-                  className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                  Confirmation Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="julien@example.com"
-                  className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                  Street Address
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="24 Rue du Faubourg Saint-Honoré"
-                  className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                    City
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="Paris"
-                    className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                    Postal Code
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={postalCode}
-                    onChange={(e) => setPostalCode(e.target.value)}
-                    placeholder="75008"
-                    className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
-                  />
-                </div>
-              </div>
-              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3.5 text-xs text-[#c9bea9] space-y-1">
-                <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold">
-                  Courier &amp; Redemption Terms
-                </p>
-                <p>
-                  Worldwide insured air dispatch is complimentary. Orders include a Certificate of
-                  Authenticity and batch seal.
-                </p>
-              </div>
-            </form>
           ) : items.length === 0 ? (
             <div className="py-16 text-center space-y-3">
               <ShoppingBag className="w-8 h-8 text-[#9e8f76] mx-auto" />
@@ -477,6 +539,401 @@ export function ShoppingBagDrawer({
                 Explore the Paris Collection or curate a 3 × 5ml Bespoke Discovery Trio to begin.
               </p>
             </div>
+          ) : step === 'whatsapp-ready' && preparedWhatsApp ? (
+            <div className="space-y-4">
+              <div className="bg-[#150f0c] border border-[#efb75a]/45 rounded-lg p-4 space-y-2">
+                <div className="flex items-center gap-2 text-[#efb75a]">
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <p className="text-xs font-semibold uppercase tracking-wider">
+                    Review &amp; Send in WhatsApp
+                  </p>
+                </div>
+                <p className="text-xs text-[#c9bea9] leading-relaxed">
+                  Your complete order message is prepared. Please open WhatsApp, review your order
+                  details, and tap <strong className="text-[#f5efe6]">Send</strong>. Your shopping
+                  bag remains saved if you return.
+                </p>
+              </div>
+
+              {!preparedWhatsApp.isNumberConfigured && (
+                <div className="bg-[#1e1410] border border-[#efb75a]/50 rounded-lg p-3.5 flex items-start gap-2.5 text-xs text-[#f5efe6]">
+                  <AlertCircle className="w-4 h-4 text-[#efb75a] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[#efb75a]">
+                      Store WhatsApp Number Not Configured
+                    </p>
+                    <p className="text-[11px] text-[#c9bea9] leading-relaxed">
+                      Set your international business number in{' '}
+                      <code className="text-[#efb75a]">WHATSAPP_BUSINESS_NUMBER</code> or{' '}
+                      <code className="text-[#efb75a]">VITE_WHATSAPP_BUSINESS_NUMBER</code> to route
+                      customers directly to your store chat.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Customer & Total Summary */}
+              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3.5 space-y-2 text-xs">
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#9e8f76]">Customer</span>
+                  <span className="text-[#f5efe6] text-right font-medium">
+                    {preparedWhatsApp.customerName} · {preparedWhatsApp.city}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#9e8f76]">Items ({items.reduce((s, i) => s + i.quantity, 0)})</span>
+                  <span className="text-[#f5efe6] text-right truncate max-w-[220px]">
+                    {preparedWhatsApp.itemsSummary}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 pt-1 border-t border-[#26221d]">
+                  <span className="text-[#f5efe6] font-semibold">Grand Total</span>
+                  <span className="text-[#efb75a] font-semibold tabular-nums">
+                    {formatPrice(preparedWhatsApp.grandTotalUsd, currency)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Message Preview */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] uppercase tracking-widest text-[#9e8f76]">
+                    Pre-Filled WhatsApp Message
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyMessage}
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#efb75a] hover:text-[#f2bc61]"
+                  >
+                    {copiedMessage ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Message</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3 text-[11px] text-[#c9bea9] font-sans whitespace-pre-wrap break-words max-h-56 overflow-y-auto leading-relaxed">
+                  {preparedWhatsApp.message}
+                </pre>
+              </div>
+
+              {/* Primary WhatsApp Link Action */}
+              <a
+                href={preparedWhatsApp.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] py-3.5 px-4 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>Open WhatsApp &amp; Send Order</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStep('checkout')}
+                  className="flex-1 min-w-[120px] py-2.5 px-3 bg-[#150f0c] border border-[#2d251b] text-[#c9bea9] hover:text-[#efb75a] text-[11px] font-semibold uppercase tracking-wider rounded-md transition-colors"
+                >
+                  Edit Details
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStep('bag')}
+                  className="flex-1 min-w-[120px] py-2.5 px-3 bg-[#150f0c] border border-[#2d251b] text-[#c9bea9] hover:text-[#efb75a] text-[11px] font-semibold uppercase tracking-wider rounded-md transition-colors"
+                >
+                  Back to Bag
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleMarkSentInWhatsApp}
+                className="w-full py-2.5 px-3 rounded-md border border-[#26221d] hover:border-[#efb75a]/60 text-[11px] text-[#9e8f76] hover:text-[#efb75a] transition-colors"
+              >
+                I Have Already Sent the WhatsApp Message (Clear Bag &amp; Save Record)
+              </button>
+            </div>
+          ) : step === 'checkout' ? (
+            <form
+              id="checkout-form"
+              noValidate
+              onSubmit={handlePrepareWhatsAppCheckout}
+              className="space-y-3.5"
+            >
+              {Object.keys(fieldErrors).length > 0 && (
+                <div
+                  role="alert"
+                  className="bg-[#2a1210] border border-[#f02c24]/50 rounded-lg p-3 flex items-start gap-2 text-xs text-[#ffb4ab]"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>Please complete all highlighted required checkout fields before continuing.</span>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="checkout-full-name"
+                  className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                >
+                  Full Name <span className="text-[#efb75a]">*</span>
+                </label>
+                <input
+                  id="checkout-full-name"
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => {
+                    setFullName(e.target.value);
+                    if (fieldErrors.fullName) {
+                      setFieldErrors((prev) => ({ ...prev, fullName: undefined }));
+                    }
+                  }}
+                  placeholder="Julien Moreau"
+                  className={`w-full bg-[#150f0c] border focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md ${
+                    fieldErrors.fullName
+                      ? 'border-[#f02c24]'
+                      : 'border-[#2d251b] focus:border-[#efb75a]'
+                  }`}
+                />
+                {fieldErrors.fullName && (
+                  <p className="text-[11px] text-[#ffb4ab]">{fieldErrors.fullName}</p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="checkout-phone"
+                  className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                >
+                  Phone Number <span className="text-[#efb75a]">*</span>
+                </label>
+                <input
+                  id="checkout-phone"
+                  type="tel"
+                  inputMode="tel"
+                  required
+                  value={phoneNumber}
+                  onChange={(e) => {
+                    setPhoneNumber(e.target.value);
+                    if (fieldErrors.phoneNumber) {
+                      setFieldErrors((prev) => ({ ...prev, phoneNumber: undefined }));
+                    }
+                  }}
+                  placeholder="+33 6 12 34 56 78"
+                  className={`w-full bg-[#150f0c] border focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md ${
+                    fieldErrors.phoneNumber
+                      ? 'border-[#f02c24]'
+                      : 'border-[#2d251b] focus:border-[#efb75a]'
+                  }`}
+                />
+                {fieldErrors.phoneNumber && (
+                  <p className="text-[11px] text-[#ffb4ab]">{fieldErrors.phoneNumber}</p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="checkout-whatsapp"
+                    className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                  >
+                    WhatsApp Number
+                  </label>
+                  {phoneNumber.trim() && whatsappNumber !== phoneNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWhatsappNumber(phoneNumber);
+                        setFieldErrors((prev) => ({ ...prev, whatsappNumber: undefined }));
+                      }}
+                      className="text-[10px] text-[#efb75a] hover:underline"
+                    >
+                      Same as phone
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="checkout-whatsapp"
+                  type="tel"
+                  inputMode="tel"
+                  value={whatsappNumber}
+                  onChange={(e) => {
+                    setWhatsappNumber(e.target.value);
+                    if (fieldErrors.whatsappNumber) {
+                      setFieldErrors((prev) => ({ ...prev, whatsappNumber: undefined }));
+                    }
+                  }}
+                  placeholder="Optional if same as phone number"
+                  className={`w-full bg-[#150f0c] border focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md ${
+                    fieldErrors.whatsappNumber
+                      ? 'border-[#f02c24]'
+                      : 'border-[#2d251b] focus:border-[#efb75a]'
+                  }`}
+                />
+                {fieldErrors.whatsappNumber && (
+                  <p className="text-[11px] text-[#ffb4ab]">{fieldErrors.whatsappNumber}</p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="checkout-email"
+                  className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                >
+                  Email Address (Optional)
+                </label>
+                <input
+                  id="checkout-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (fieldErrors.email) {
+                      setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                    }
+                  }}
+                  placeholder="julien@example.com"
+                  className={`w-full bg-[#150f0c] border focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md ${
+                    fieldErrors.email
+                      ? 'border-[#f02c24]'
+                      : 'border-[#2d251b] focus:border-[#efb75a]'
+                  }`}
+                />
+                {fieldErrors.email && (
+                  <p className="text-[11px] text-[#ffb4ab]">{fieldErrors.email}</p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="checkout-address"
+                  className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                >
+                  Complete Delivery Address <span className="text-[#efb75a]">*</span>
+                </label>
+                <input
+                  id="checkout-address"
+                  type="text"
+                  required
+                  value={address}
+                  onChange={(e) => {
+                    setAddress(e.target.value);
+                    if (fieldErrors.address) {
+                      setFieldErrors((prev) => ({ ...prev, address: undefined }));
+                    }
+                  }}
+                  placeholder="House / Street / Apartment, Area"
+                  className={`w-full bg-[#150f0c] border focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md ${
+                    fieldErrors.address
+                      ? 'border-[#f02c24]'
+                      : 'border-[#2d251b] focus:border-[#efb75a]'
+                  }`}
+                />
+                {fieldErrors.address && (
+                  <p className="text-[11px] text-[#ffb4ab]">{fieldErrors.address}</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="checkout-city"
+                    className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                  >
+                    City <span className="text-[#efb75a]">*</span>
+                  </label>
+                  <input
+                    id="checkout-city"
+                    type="text"
+                    required
+                    value={city}
+                    onChange={(e) => {
+                      setCity(e.target.value);
+                      if (fieldErrors.city) {
+                        setFieldErrors((prev) => ({ ...prev, city: undefined }));
+                      }
+                    }}
+                    placeholder="Paris"
+                    className={`w-full bg-[#150f0c] border focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md ${
+                      fieldErrors.city
+                        ? 'border-[#f02c24]'
+                        : 'border-[#2d251b] focus:border-[#efb75a]'
+                    }`}
+                  />
+                  {fieldErrors.city && (
+                    <p className="text-[11px] text-[#ffb4ab]">{fieldErrors.city}</p>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="checkout-postal"
+                    className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                  >
+                    Postal Code (Optional)
+                  </label>
+                  <input
+                    id="checkout-postal"
+                    type="text"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                    placeholder="75008"
+                    className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="checkout-notes"
+                  className="text-[10px] uppercase tracking-widest text-[#9e8f76] block"
+                >
+                  Additional Order Notes (Optional)
+                </label>
+                <textarea
+                  id="checkout-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Delivery timing, gift note, or engraving instructions..."
+                  className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2 text-sm text-[#f5efe6] rounded-md resize-none"
+                />
+              </div>
+
+              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3.5 text-xs text-[#c9bea9] space-y-1.5">
+                <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold">
+                  WhatsApp Checkout Summary ({items.reduce((s, i) => s + i.quantity, 0)} Items)
+                </p>
+                <div className="flex justify-between text-[#9e8f76]">
+                  <span>Subtotal</span>
+                  <span className="text-[#f5efe6] tabular-nums">
+                    {formatPrice(pricing.subtotalUsd, currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[#9e8f76]">
+                  <span>Shipping</span>
+                  <span className="text-[#f5efe6]">Complimentary</span>
+                </div>
+                {qualifiesForTrio && (
+                  <div className="flex justify-between text-[#9e8f76]">
+                    <span>Complimentary Gift</span>
+                    <span className="text-[#efb75a]">Discovery Trio Included</span>
+                  </div>
+                )}
+                <div className="flex justify-between pt-1.5 border-t border-[#26221d] font-semibold text-[#f5efe6]">
+                  <span>Grand Total</span>
+                  <span className="text-[#efb75a] tabular-nums">
+                    {formatPrice(pricing.grandTotalUsd, currency)}
+                  </span>
+                </div>
+              </div>
+            </form>
           ) : (
             <>
               {/* Discovery Trio Threshold Banner */}
@@ -584,17 +1041,17 @@ export function ShoppingBagDrawer({
         </div>
 
         {/* Drawer Footer */}
-        {step !== 'confirmed' && items.length > 0 && (
-          <div className="p-6 border-t border-[#26221d] bg-[#080705] space-y-4">
+        {(step === 'bag' || step === 'checkout') && items.length > 0 && (
+          <div className="p-4 sm:p-6 border-t border-[#26221d] bg-[#080705] space-y-3.5 shrink-0">
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-[#9e8f76]">
                 <span>Worldwide Express Courier</span>
                 <span className="text-[#f5efe6]">Complimentary</span>
               </div>
               <div className="flex justify-between text-base font-semibold text-[#f5efe6]">
-                <span>Subtotal</span>
+                <span>{step === 'checkout' ? 'Grand Total' : 'Subtotal'}</span>
                 <span className="text-[#efb75a] tabular-nums">
-                  {formatPrice(subtotalUsd, currency)}
+                  {formatPrice(pricing.grandTotalUsd, currency)}
                 </span>
               </div>
             </div>
@@ -605,10 +1062,10 @@ export function ShoppingBagDrawer({
                 onClick={() => setStep('checkout')}
                 className="w-full bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] py-3.5 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors min-h-[44px]"
               >
-                Checkout · {formatPrice(subtotalUsd, currency)}
+                Checkout · {formatPrice(pricing.grandTotalUsd, currency)}
               </button>
             ) : (
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   disabled={submitting}
@@ -621,11 +1078,14 @@ export function ShoppingBagDrawer({
                   type="submit"
                   form="checkout-form"
                   disabled={submitting}
-                  className="flex-1 bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] disabled:opacity-60 py-3 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors min-h-[44px]"
+                  className="flex-1 min-w-[180px] bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] disabled:opacity-60 py-3 px-3 text-xs font-semibold uppercase tracking-wider rounded-md transition-colors min-h-[44px] inline-flex items-center justify-center gap-2"
                 >
-                  {submitting
-                    ? 'Confirming Order...'
-                    : `Confirm Order · ${formatPrice(subtotalUsd, currency)}`}
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    {submitting
+                      ? 'Preparing Order...'
+                      : `Send Order to WhatsApp · ${formatPrice(pricing.grandTotalUsd, currency)}`}
+                  </span>
                 </button>
               </div>
             )}

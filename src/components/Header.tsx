@@ -152,11 +152,22 @@ export function Header({
       }
     };
 
+    const handleResize = () => {
+      if (window.innerWidth >= 1024) {
+        setMenuDrawerOpen(false);
+      }
+      if (window.innerWidth >= 768) {
+        setMobileSearchOpen(false);
+      }
+    };
+
     document.addEventListener('mousedown', handleOutsideClick);
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
     };
   }, []);
 
@@ -227,14 +238,14 @@ export function Header({
   return (
     <header
       ref={headerRef}
-      className="fixed top-0 left-0 right-0 w-full max-w-full overflow-x-clip z-50 bg-[#060504]/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.8)] border-b border-[#26221d]"
+      className="sticky top-0 left-0 right-0 w-full max-w-full z-50 bg-[#060504]/95 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.8)] border-b border-[#26221d]"
     >
       {/* Top Announcement Bar */}
       {bannerVisible && (
-        <div className="bg-[#080704] text-[#efb75a] py-1.5 px-2.5 sm:px-6 lg:px-8 xl:px-10 border-b border-[#26221d] relative">
+        <div className="bg-[#080704] text-[#efb75a] py-1.5 px-2.5 min-[375px]:px-3.5 sm:px-6 lg:px-8 xl:px-10 border-b border-[#26221d] relative">
           {currentRoute === 'home' ? (
-            <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-2 pr-6 text-[9px] sm:text-[10px] tracking-[0.04em] sm:tracking-[0.16em] uppercase font-medium">
-              <span className="inline-flex items-center gap-1 sm:gap-1.5 text-[#c89849] min-w-0">
+            <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-2 pr-7 sm:pr-8 text-[9px] sm:text-[10px] tracking-[0.03em] sm:tracking-[0.16em] uppercase font-medium">
+              <span className="inline-flex items-center gap-1 sm:gap-1.5 text-[#c89849] min-w-0 flex-1">
                 <Truck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#efb75a] shrink-0" />
                 <span className="sm:hidden truncate">
                   Free Shipping Over {formatPrice(200, currency)}
@@ -263,7 +274,7 @@ export function Header({
               </button>
             </div>
           ) : (
-            <p className="text-[9px] sm:text-[10px] tracking-[0.1em] sm:tracking-[0.18em] uppercase text-[#c89849] truncate pr-6 font-medium text-center">
+            <p className="text-[9px] sm:text-[10px] tracking-[0.08em] sm:tracking-[0.18em] uppercase text-[#c89849] truncate pr-7 sm:pr-8 font-medium text-center">
               Complimentary Discovery Trio with all orders over {formatPrice(200, currency)}
               <span className="text-[#9f9282] mx-2 sm:mx-2.5">|</span>
               Worldwide Express Delivery
@@ -273,7 +284,7 @@ export function Header({
             type="button"
             onClick={() => setBannerVisible(false)}
             aria-label="Dismiss announcement"
-            className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 p-1 text-[#9f9282] hover:text-[#efb75a] transition-colors"
+            className="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center text-[#9f9282] hover:text-[#efb75a] transition-colors rounded"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -281,20 +292,20 @@ export function Header({
       )}
 
       {/* Main Navigation Row */}
-      <div className="h-[60px] sm:h-[68px] w-full max-w-[1440px] px-2.5 sm:px-6 lg:px-8 xl:px-10 mx-auto flex items-center justify-between gap-1.5 sm:gap-3 xl:gap-6">
+      <div className="h-[60px] sm:h-[68px] w-full max-w-[1440px] px-2.5 min-[375px]:px-3.5 sm:px-6 lg:px-8 xl:px-10 mx-auto flex items-center justify-between gap-1.5 sm:gap-3 xl:gap-6 min-w-0">
         {/* Left: Brand Logo & Wordmark (Preserved) */}
         <button
           type="button"
           onClick={() => handleNavClick('home')}
-          className="flex items-center gap-1.5 sm:gap-2.5 xl:gap-3 text-left group min-w-0 shrink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#efb75a] rounded"
+          className="flex items-center gap-1.5 min-[375px]:gap-2 sm:gap-2.5 xl:gap-3 text-left group min-w-0 shrink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#efb75a] rounded"
         >
-          <AuraNoirEmblem className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+          <AuraNoirEmblem className="w-[26px] h-[26px] min-[375px]:w-7 min-[375px]:h-7 sm:w-8 sm:h-8 shrink-0" />
           <span className="hidden sm:block h-7 w-px bg-[#2d251b] shrink-0" aria-hidden="true" />
           <div className="flex flex-col min-w-0">
-            <span className="font-display text-[14px] sm:text-[19px] xl:text-[21px] text-[#efb75a] tracking-[0.04em] sm:tracking-[0.06em] leading-none group-hover:text-[#f2bc61] transition-colors whitespace-nowrap">
+            <span className="font-display text-[13.5px] min-[360px]:text-[15px] sm:text-[19px] xl:text-[21px] text-[#efb75a] tracking-[0.04em] sm:tracking-[0.06em] leading-none group-hover:text-[#f2bc61] transition-colors whitespace-nowrap">
               AURA NOIR
             </span>
-            <span className="text-[6.5px] sm:text-[8px] text-[#9f9282] tracking-[0.08em] sm:tracking-[0.18em] xl:tracking-[0.22em] uppercase mt-1 whitespace-nowrap truncate">
+            <span className="text-[6px] min-[360px]:text-[6.5px] sm:text-[8px] text-[#9f9282] tracking-[0.04em] min-[375px]:tracking-[0.08em] sm:tracking-[0.18em] xl:tracking-[0.22em] uppercase mt-1 whitespace-nowrap truncate">
               Haute Parfumerie · Paris
             </span>
           </div>
@@ -445,7 +456,7 @@ export function Header({
         </nav>
 
         {/* Right: Search Bar (with icon on right), Currency, Wishlist, Bag, Account & Mobile Menu */}
-        <div className="flex items-center gap-0.5 sm:gap-2 xl:gap-2.5 shrink-0">
+        <div className="flex items-center gap-0.5 min-[375px]:gap-1 sm:gap-2 xl:gap-2.5 shrink-0">
           {/* Mobile Search Icon Trigger */}
           <button
             type="button"
@@ -461,7 +472,7 @@ export function Header({
             }}
             aria-label="Toggle perfume search"
             aria-expanded={mobileSearchOpen}
-            className={`md:hidden p-1.5 sm:p-2 transition-colors rounded shrink-0 ${
+            className={`md:hidden w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 flex items-center justify-center transition-colors rounded-lg shrink-0 ${
               mobileSearchOpen
                 ? 'text-[#efb75a] bg-[#1e1813]'
                 : 'text-[#f5efe6] hover:text-[#efb75a]'
@@ -489,7 +500,7 @@ export function Header({
                 }}
                 placeholder="Search for perfumes..."
                 aria-label="Search for perfumes"
-                className="bg-transparent border-none text-[#f5efe6] placeholder:text-[#9f9282]/80 text-xs tracking-wide focus:outline-none w-24 lg:w-28 xl:w-40"
+                className="bg-transparent border-none text-[#f5efe6] placeholder:text-[#9f9282]/80 text-xs tracking-wide focus:outline-none w-36 lg:w-28 xl:w-40"
               />
               {searchQuery && (
                 <button
@@ -591,11 +602,11 @@ export function Header({
               onOpenWishlist();
             }}
             aria-label={`Open wishlist (${wishlistCount} saved)`}
-            className="relative p-1.5 sm:p-2 text-[#f5efe6] hover:text-[#efb75a] transition-colors rounded shrink-0"
+            className="relative w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 flex items-center justify-center text-[#f5efe6] hover:text-[#efb75a] transition-colors rounded-lg shrink-0"
           >
             <Heart className="w-[18px] h-[18px]" />
             {wishlistCount > 0 && (
-              <span className="absolute top-0.5 right-0 bg-[#f02c24] text-white text-[9px] min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center font-bold tabular-nums shadow">
+              <span className="absolute top-0.5 right-0.5 bg-[#f02c24] text-white text-[9px] min-w-[15px] h-[15px] px-1 rounded-full flex items-center justify-center font-bold tabular-nums shadow leading-none">
                 {wishlistCount}
               </span>
             )}
@@ -610,11 +621,11 @@ export function Header({
               onOpenBag();
             }}
             aria-label={`Open shopping bag (${bagCount} items)`}
-            className="relative p-1.5 sm:p-2 text-[#f5efe6] hover:text-[#efb75a] transition-colors rounded shrink-0"
+            className="relative w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 flex items-center justify-center text-[#f5efe6] hover:text-[#efb75a] transition-colors rounded-lg shrink-0"
           >
             <ShoppingBag className="w-[18px] h-[18px]" />
             {bagCount > 0 && (
-              <span className="absolute top-0.5 right-0 bg-[#f02c24] text-white text-[9px] min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center font-bold tabular-nums shadow">
+              <span className="absolute top-0.5 right-0.5 bg-[#f02c24] text-white text-[9px] min-w-[15px] h-[15px] px-1 rounded-full flex items-center justify-center font-bold tabular-nums shadow leading-none">
                 {bagCount}
               </span>
             )}
@@ -629,7 +640,12 @@ export function Header({
             }}
             aria-label="Toggle navigation menu"
             aria-expanded={menuDrawerOpen}
-            className="lg:hidden p-1.5 sm:p-2 text-[#f5efe6] hover:text-[#efb75a] transition-colors rounded shrink-0"
+            aria-controls="mobile-nav-drawer"
+            className={`lg:hidden w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 flex items-center justify-center transition-colors rounded-lg shrink-0 ${
+              menuDrawerOpen
+                ? 'text-[#efb75a] bg-[#1e1813]'
+                : 'text-[#f5efe6] hover:text-[#efb75a]'
+            }`}
           >
             {menuDrawerOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -638,7 +654,7 @@ export function Header({
 
       {/* Mobile Expandable Search Panel (accessible directly from top bar) */}
       {mobileSearchOpen && !menuDrawerOpen && (
-        <div className="md:hidden bg-[#060504] border-t border-[#26221d] px-3 sm:px-6 py-3 space-y-2.5 shadow-2xl">
+        <div className="md:hidden absolute left-0 right-0 top-full z-50 animate-[navSlideDown_160ms_ease-out] bg-[#060504] border-t border-b border-[#26221d] px-3 sm:px-6 py-3 space-y-2.5 shadow-[0_20px_48px_rgba(0,0,0,0.9)]">
           <div className="flex items-center bg-[#1e1813] border border-[#2d251b] focus-within:border-[#efb75a]/80 pl-4 pr-1.5 py-1.5 rounded-full">
             <input
               ref={mobileSearchInputRef}
@@ -727,7 +743,10 @@ export function Header({
 
       {/* Responsive Mobile / Tablet Navigation Drawer */}
       {menuDrawerOpen && (
-        <div className="lg:hidden bg-[#060504] border-t border-[#26221d] px-3 sm:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5 max-h-[calc(100dvh-5.5rem)] overflow-y-auto overflow-x-hidden shadow-2xl">
+        <div
+          id="mobile-nav-drawer"
+          className="lg:hidden absolute left-0 right-0 top-full z-50 animate-[navSlideDown_180ms_ease-out] bg-[#060504] border-t border-b border-[#26221d] px-3 sm:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5 max-h-[calc(100dvh-5.75rem)] overflow-y-auto overscroll-contain overflow-x-hidden shadow-[0_24px_60px_rgba(0,0,0,0.92)]"
+        >
           {/* Mobile Search (with icon on right) */}
           <div className="md:hidden space-y-2">
             <div className="flex items-center bg-[#1e1813] border border-[#2d251b] focus-within:border-[#efb75a]/80 pl-4 pr-1.5 py-1.5 rounded-full">

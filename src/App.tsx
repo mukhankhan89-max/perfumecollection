@@ -610,7 +610,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#100d09] text-[#f5efe6] flex flex-col overflow-x-hidden">
+    <div className="min-h-screen bg-[#100d09] text-[#f5efe6] flex flex-col overflow-x-clip">
       <Header
         currentRoute={currentRoute}
         onNavigate={setCurrentRoute}
@@ -630,7 +630,7 @@ export default function App() {
         onSelectFragrance={setActiveFragrance}
       />
 
-      <main className="flex-1 w-full pt-24">
+      <main className="flex-1 w-full">
         {currentRoute === 'home' && (
           <>
             <HomeView

@@ -505,19 +505,19 @@ export function ConciergeChatbot({
         role="dialog"
         aria-label="AURA NOIR Shopping Assistant"
         aria-hidden={!isOpen}
-        className={`fixed bottom-[76px] right-3 left-3 sm:left-auto sm:bottom-24 sm:right-6 sm:w-[408px] md:w-[434px] max-w-[calc(100vw-24px)] max-h-[min(74dvh,600px)] z-40 flex flex-col bg-[#080704] border border-[#2d251b] rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.88)] overflow-hidden transition-all duration-200 origin-bottom-right ${
+        className={`fixed bottom-[76px] right-3 sm:bottom-[88px] sm:right-6 w-[min(420px,calc(100vw-24px))] sm:w-[min(420px,calc(100vw-48px))] h-[min(540px,calc(100dvh-172px))] sm:h-[min(560px,calc(100dvh-196px))] min-h-[220px] max-h-[calc(100dvh-96px)] z-40 flex flex-col min-w-0 bg-[#080704] border border-[#2d251b] rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.88)] overflow-hidden transition-all duration-200 origin-bottom-right ${
           isOpen
-            ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 scale-95 translate-y-4 pointer-events-none'
+            ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto visible'
+            : 'opacity-0 scale-95 translate-y-4 pointer-events-none invisible'
         }`}
       >
-        {/* Chat Header */}
-        <div className="px-4 py-3 bg-[#060504] border-b border-[#26221d] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Chat Header (Fixed at Top) */}
+        <div className="px-3 sm:px-4 py-2.5 sm:py-3 bg-[#060504] border-b border-[#26221d] flex items-center justify-between gap-2 shrink-0 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <div className="w-8 h-8 rounded-full bg-[#150f0c] border border-[#efb75a]/55 flex items-center justify-center text-[#efb75a] shrink-0">
               <Sparkles className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="font-display text-sm sm:text-base text-[#f5efe6] leading-tight truncate">
                 AURA NOIR Concierge
               </h2>
@@ -527,14 +527,14 @@ export function ConciergeChatbot({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => handleSendMessage('Show my complete bag')}
               aria-label={`View bag summary (${bagCount} items)`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a]/70 text-[10px] font-semibold text-[#efb75a] tabular-nums transition-colors"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a]/70 text-[10px] font-semibold text-[#efb75a] tabular-nums transition-colors shrink-0"
             >
-              <ShoppingBag className="w-3 h-3" />
+              <ShoppingBag className="w-3 h-3 shrink-0" />
               <span>{bagCount}</span>
               <span className="text-[#9f9282]">·</span>
               <span>{formatPrice(bagSubtotalUsd, currency)}</span>
@@ -545,7 +545,7 @@ export function ConciergeChatbot({
               onClick={handleResetChat}
               aria-label="Reset conversation"
               title="Reset conversation"
-              className="p-1.5 text-[#9f9282] hover:text-[#efb75a] transition-colors rounded"
+              className="p-1.5 text-[#9f9282] hover:text-[#efb75a] transition-colors rounded shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -554,15 +554,15 @@ export function ConciergeChatbot({
               type="button"
               onClick={() => setIsOpen(false)}
               aria-label="Close concierge chat"
-              className="p-1.5 text-[#9f9282] hover:text-[#efb75a] transition-colors rounded"
+              className="p-1.5 text-[#9f9282] hover:text-[#efb75a] transition-colors rounded shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Messages Feed */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3.5 sm:p-4 space-y-3.5 bg-[#0c0906]">
+        {/* Messages Feed (Vertically Scrollable Only) */}
+        <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-3.5 space-y-2.5 bg-[#0c0906]">
           {messages.map((msg) => {
             const isUser = msg.role === 'user';
             const cardProducts = msg.card?.productIds
@@ -574,11 +574,11 @@ export function ConciergeChatbot({
             return (
               <div
                 key={msg.id}
-                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
+                className={`flex flex-col min-w-0 w-full ${isUser ? 'items-end' : 'items-start'} space-y-1.5`}
               >
                 {/* Text Bubble */}
                 <div
-                  className={`max-w-[92%] rounded-xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed break-words ${
+                  className={`max-w-[88%] rounded-xl px-3 py-2 text-xs leading-relaxed break-words [overflow-wrap:anywhere] ${
                     isUser
                       ? 'bg-[#efb75a] text-[#150f08] font-medium rounded-br-sm'
                       : 'bg-[#150f0c] border border-[#26221d] text-[#c9bea9] rounded-bl-sm'
@@ -589,35 +589,35 @@ export function ConciergeChatbot({
 
                 {/* Product Cards with Real Website Images, Prices, Availability & Variations */}
                 {!isUser && cardProducts.length > 0 && (
-                  <div className="w-full space-y-2">
+                  <div className="w-full min-w-0 space-y-2">
                     {cardProducts.map((frag) => {
                       const wishlisted = wishlistIds.includes(frag.id);
                       return (
                         <div
                           key={frag.id}
-                          className="bg-[#150f0c] border border-[#2d251b] rounded-xl p-2.5 flex gap-3 items-start"
+                          className="bg-[#150f0c] border border-[#2d251b] rounded-xl p-2.5 flex gap-2.5 items-start min-w-0 w-full overflow-hidden"
                         >
                           <button
                             type="button"
                             onClick={() => onSelectFragrance(frag)}
-                            className="w-16 h-20 bg-[#080704] rounded-lg overflow-hidden shrink-0 border border-[#26221d] hover:border-[#efb75a]/60 transition-colors"
+                            className="w-14 h-[72px] sm:w-16 sm:h-20 bg-[#080704] rounded-lg overflow-hidden shrink-0 border border-[#26221d] hover:border-[#efb75a]/60 transition-colors"
                           >
                             <FragranceVisual fragrance={frag} compact />
                           </button>
 
                           <div className="flex-1 min-w-0 space-y-1">
-                            <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start justify-between gap-1.5 min-w-0">
                               <button
                                 type="button"
                                 onClick={() => onSelectFragrance(frag)}
-                                className="text-left min-w-0"
+                                className="text-left min-w-0 flex-1"
                               >
                                 <h4 className="font-display text-sm text-[#f5efe6] hover:text-[#efb75a] transition-colors truncate">
                                   {frag.name}
                                 </h4>
                               </button>
                               <div className="flex items-center gap-1 shrink-0">
-                                <span className="text-[9px] uppercase tracking-wider text-[#efb75a] bg-[#080704] border border-[#2d251b] px-1.5 py-0.5 rounded">
+                                <span className="text-[9px] uppercase tracking-wider text-[#efb75a] bg-[#080704] border border-[#2d251b] px-1.5 py-0.5 rounded whitespace-nowrap">
                                   In Stock
                                 </span>
                                 <button
@@ -681,22 +681,22 @@ export function ConciergeChatbot({
 
                 {/* Complete Live Cart Card (with Images, Variations, Shipping, Gift Perks & Controls) */}
                 {!isUser && msg.card?.showLiveCart && (
-                  <div className="w-full bg-[#150f0c] border border-[#2d251b] rounded-xl overflow-hidden">
-                    <div className="px-3.5 py-2.5 bg-[#080704] border-b border-[#26221d] flex items-center justify-between">
-                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#efb75a]">
+                  <div className="w-full min-w-0 bg-[#150f0c] border border-[#2d251b] rounded-xl overflow-hidden">
+                    <div className="px-3 py-2 bg-[#080704] border-b border-[#26221d] flex items-center justify-between gap-2 min-w-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.14em] sm:tracking-[0.18em] text-[#efb75a] truncate">
                         Live Shopping Bag ({bagCount} {bagCount === 1 ? 'Item' : 'Items'})
                       </span>
-                      <span className="text-xs font-semibold text-[#f5efe6] tabular-nums">
+                      <span className="text-xs font-semibold text-[#f5efe6] tabular-nums shrink-0">
                         {formatPrice(bagSubtotalUsd, currency)}
                       </span>
                     </div>
 
                     {bagItems.length === 0 ? (
-                      <div className="p-4 text-center space-y-2.5">
+                      <div className="p-3.5 text-center space-y-2.5">
                         <p className="text-xs text-[#9f9282]">
                           Your shopping bag is currently empty.
                         </p>
-                        <div className="flex items-center justify-center gap-2">
+                        <div className="flex flex-wrap items-center justify-center gap-2">
                           <button
                             type="button"
                             onClick={() => handleSendMessage('Show best sellers')}
@@ -715,7 +715,7 @@ export function ConciergeChatbot({
                       </div>
                     ) : (
                       <>
-                        <div className="divide-y divide-[#26221d] max-h-64 overflow-y-auto">
+                        <div className="divide-y divide-[#26221d] max-h-60 overflow-y-auto overflow-x-hidden">
                           {bagItems.map((item) => {
                             const frag = item.fragrance;
                             const itemName =
@@ -725,8 +725,8 @@ export function ConciergeChatbot({
                             const lineTotalUsd = item.unitPriceUsd * item.quantity;
 
                             return (
-                              <div key={item.key} className="p-3 flex gap-3 items-start">
-                                <div className="w-14 h-16 bg-[#080704] rounded-md overflow-hidden shrink-0 border border-[#26221d]">
+                              <div key={item.key} className="p-2.5 sm:p-3 flex gap-2.5 sm:gap-3 items-start min-w-0">
+                                <div className="w-12 h-14 sm:w-14 sm:h-16 bg-[#080704] rounded-md overflow-hidden shrink-0 border border-[#26221d]">
                                   {frag ? (
                                     <FragranceVisual fragrance={frag} compact />
                                   ) : (
@@ -843,18 +843,18 @@ export function ConciergeChatbot({
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-2 pt-2">
+                          <div className="flex flex-wrap items-center gap-2 pt-2">
                             <button
                               type="button"
                               onClick={onOpenBagDrawer}
-                              className="flex-1 py-2 rounded-md bg-[#efb75a] hover:bg-[#f2bc61] text-[#150f08] text-[10px] font-semibold uppercase tracking-widest transition-colors"
+                              className="flex-1 min-w-[140px] py-2 px-3 rounded-md bg-[#efb75a] hover:bg-[#f2bc61] text-[#150f08] text-[10px] font-semibold uppercase tracking-wider transition-colors"
                             >
                               Open Bag &amp; Checkout
                             </button>
                             <button
                               type="button"
                               onClick={() => handleSendMessage('Clear my bag')}
-                              className="px-2.5 py-2 rounded-md bg-[#150f0c] border border-[#2d251b] hover:border-[#ffb4ab]/60 text-[10px] text-[#9f9282] hover:text-[#ffb4ab] transition-colors"
+                              className="px-2.5 py-2 rounded-md bg-[#150f0c] border border-[#2d251b] hover:border-[#ffb4ab]/60 text-[10px] text-[#9f9282] hover:text-[#ffb4ab] transition-colors shrink-0"
                             >
                               Clear
                             </button>
@@ -867,15 +867,15 @@ export function ConciergeChatbot({
 
                 {/* Live Wishlist Card */}
                 {!isUser && msg.card?.showLiveWishlist && (
-                  <div className="w-full bg-[#150f0c] border border-[#2d251b] rounded-xl overflow-hidden">
-                    <div className="px-3.5 py-2 bg-[#080704] border-b border-[#26221d] flex items-center justify-between">
-                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#efb75a]">
+                  <div className="w-full min-w-0 bg-[#150f0c] border border-[#2d251b] rounded-xl overflow-hidden">
+                    <div className="px-3 py-2 bg-[#080704] border-b border-[#26221d] flex items-center justify-between gap-2 min-w-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.14em] sm:tracking-[0.18em] text-[#efb75a] truncate">
                         Your Wishlist ({wishlistIds.length})
                       </span>
                       <button
                         type="button"
                         onClick={onOpenWishlistDrawer}
-                        className="text-[10px] text-[#c9bea9] hover:text-[#efb75a]"
+                        className="text-[10px] text-[#c9bea9] hover:text-[#efb75a] shrink-0"
                       >
                         Open Drawer
                       </button>
@@ -885,16 +885,16 @@ export function ConciergeChatbot({
                         Your wishlist is currently empty.
                       </p>
                     ) : (
-                      <div className="divide-y divide-[#26221d] max-h-56 overflow-y-auto">
+                      <div className="divide-y divide-[#26221d] max-h-56 overflow-y-auto overflow-x-hidden">
                         {wishlistIds
                           .map((id) => FRAGRANCES.find((f) => f.id === id))
                           .filter((f): f is Fragrance => Boolean(f))
                           .map((frag) => (
-                            <div key={frag.id} className="p-2.5 flex items-center gap-3">
+                            <div key={frag.id} className="p-2.5 flex items-center gap-2.5 min-w-0">
                               <button
                                 type="button"
                                 onClick={() => onSelectFragrance(frag)}
-                                className="w-12 h-14 bg-[#080704] rounded overflow-hidden shrink-0 border border-[#26221d]"
+                                className="w-11 h-14 sm:w-12 sm:h-14 bg-[#080704] rounded overflow-hidden shrink-0 border border-[#26221d]"
                               >
                                 <FragranceVisual fragrance={frag} compact />
                               </button>
@@ -964,11 +964,11 @@ export function ConciergeChatbot({
                   <button
                     type="button"
                     onClick={() => onNavigate(msg.card!.navigationRoute!)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1e1813] border border-[#2d251b] hover:border-[#efb75a] text-[10px] font-semibold uppercase tracking-wider text-[#efb75a]"
+                    className="inline-flex items-center gap-1.5 max-w-full min-w-0 px-3 py-1 rounded-full bg-[#1e1813] border border-[#2d251b] hover:border-[#efb75a] text-[10px] font-semibold uppercase tracking-wider text-[#efb75a]"
                   >
-                    <Check className="w-3 h-3" />
-                    <span>Viewing {ROUTE_LABELS[msg.card.navigationRoute]}</span>
-                    <ArrowRight className="w-3 h-3" />
+                    <Check className="w-3 h-3 shrink-0" />
+                    <span className="truncate">Viewing {ROUTE_LABELS[msg.card.navigationRoute]}</span>
+                    <ArrowRight className="w-3 h-3 shrink-0" />
                   </button>
                 )}
               </div>
@@ -977,27 +977,27 @@ export function ConciergeChatbot({
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Quick Prompts Strip */}
-        <div className="px-3 py-2 bg-[#080704] border-t border-[#26221d] flex items-center gap-1.5 overflow-x-auto shrink-0">
+        {/* Quick Prompts Strip (Wraps Cleanly Across Multiple Lines Without Horizontal Overflow) */}
+        <div className="px-3 py-2 bg-[#080704] border-t border-[#26221d] flex flex-wrap items-center gap-1.5 shrink-0 min-w-0 w-full">
           {QUICK_PROMPTS.map((prompt) => (
             <button
               key={prompt}
               type="button"
               onClick={() => handleSendMessage(prompt)}
-              className="px-2.5 py-1 rounded-full bg-[#150f0c] border border-[#26221d] hover:border-[#efb75a]/70 text-[10px] text-[#c9bea9] hover:text-[#efb75a] whitespace-nowrap shrink-0 transition-colors"
+              className="px-2.5 py-1 rounded-full bg-[#150f0c] border border-[#26221d] hover:border-[#efb75a]/70 text-[10px] leading-snug text-[#c9bea9] hover:text-[#efb75a] max-w-full text-left transition-colors"
             >
               {prompt}
             </button>
           ))}
         </div>
 
-        {/* Input Composer */}
+        {/* Input Composer (Fixed at Bottom) */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleSendMessage();
           }}
-          className="p-3 bg-[#060504] border-t border-[#26221d] flex items-center gap-2 shrink-0"
+          className="p-2.5 sm:p-3 bg-[#060504] border-t border-[#26221d] flex items-center gap-2 shrink-0 min-w-0 w-full"
         >
           <input
             ref={inputRef}
@@ -1006,7 +1006,7 @@ export function ConciergeChatbot({
             onChange={(e) => setInputValue(e.target.value)}
             placeholder="Ask about scents, cart, shipping..."
             aria-label="Message AURA NOIR Concierge"
-            className="flex-1 bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-xs text-[#f5efe6] placeholder:text-[#9f9282]/75 rounded-full min-w-0"
+            className="flex-1 min-w-0 bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2 text-xs text-[#f5efe6] placeholder:text-[#9f9282]/75 rounded-full"
           />
           <button
             type="submit"
