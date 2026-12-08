@@ -60,7 +60,7 @@ interface CatalogViewProps {
 
 const ITEMS_PER_PAGE = 12;
 
-export function CatalogView({
+export const CatalogView = React.memo(function CatalogView({
   fragrances,
   allFragrancesCount,
   selectedFamilies,
@@ -387,7 +387,7 @@ export function CatalogView({
                             : `Add ${fragrance.name} to Wishlist`
                         }
                         aria-pressed={isWishlisted}
-                        className={`absolute top-3 right-3 w-8 h-8 bg-[#080704]/80 backdrop-blur-md border border-[#2d251b] rounded-full flex items-center justify-center transition-colors ${
+                        className={`absolute top-3 right-3 w-8 h-8 bg-[#080704]/90 border border-[#2d251b] rounded-full flex items-center justify-center transition-colors ${
                           isWishlisted
                             ? 'text-[#efb75a] border-[#efb75a]/75'
                             : 'text-[#f5efe6]/85 hover:text-[#efb75a]'
@@ -618,4 +618,4 @@ export function CatalogView({
       </section>
     </div>
   );
-}
+});

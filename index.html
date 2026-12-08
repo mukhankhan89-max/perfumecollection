@@ -25,15 +25,30 @@
     <meta name="twitter:description" content="Parisian haute parfumerie digital flagship featuring rare extraits de parfum and architectural flacons." />
     <meta name="twitter:image" content="https://auranoir-paris.example/assets/aistudio/image_983953c0.png" />
 
-    <!-- LCP Hero Image Preload for Instant Rendering -->
-    <link rel="preload" as="image" href="/assets/aistudio/image_983953c0.png" fetchpriority="high" />
+    <!-- LCP Hero Image Preload for Instant Responsive WebP Rendering -->
+    <link
+      rel="preload"
+      as="image"
+      type="image/webp"
+      imagesrcset="/assets/aistudio/image_983953c0-mobile.webp 960w, /assets/aistudio/image_983953c0.webp 1672w"
+      imagesizes="(max-width: 1023px) 100vw, 1440px"
+      fetchpriority="high"
+    />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
 
     <!-- Schema.org JSON-LD Structured Data for Luxury Perfumery Brand & Products -->
     <script type="application/ld+json">

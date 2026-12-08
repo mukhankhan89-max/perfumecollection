@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import {
   Fragrance,
@@ -13,30 +13,53 @@ import {
 } from './data/fragrances';
 import { Header, NavFilterSelection } from './components/Header';
 import { Footer } from './components/Footer';
-import { CatalogView, SortOption } from './components/CatalogView';
+import type { SortOption } from './components/CatalogView';
 import {
   HomeBenefitsAndCategories,
   HomeEditorialAndCommunity,
 } from './components/HomeSections';
-import {
-  HomeView,
-  CollectionsView,
-  ArtOfOlfactionView,
-  JournalView,
-  BoutiquesView,
-  ContactView,
-} from './components/SecondaryViews';
-import {
-  BagItem,
-  OrderRecord,
-  FragranceDetailModal,
-  ShoppingBagDrawer,
-  WishlistDrawer,
-  DiscoveryBuilderModal,
-  ConsultationModal,
-  ClientVaultModal,
-} from './components/ModalsAndDrawers';
-import { ConciergeChatbot } from './components/ConciergeChatbot';
+import { HomeView } from './components/HomeHero';
+import type { BagItem, OrderRecord } from './components/ModalsAndDrawers';
+
+const CatalogView = lazy(() =>
+  import('./components/CatalogView').then((m) => ({ default: m.CatalogView }))
+);
+const CollectionsView = lazy(() =>
+  import('./components/SecondaryViews').then((m) => ({ default: m.CollectionsView }))
+);
+const ArtOfOlfactionView = lazy(() =>
+  import('./components/SecondaryViews').then((m) => ({ default: m.ArtOfOlfactionView }))
+);
+const JournalView = lazy(() =>
+  import('./components/SecondaryViews').then((m) => ({ default: m.JournalView }))
+);
+const BoutiquesView = lazy(() =>
+  import('./components/SecondaryViews').then((m) => ({ default: m.BoutiquesView }))
+);
+const ContactView = lazy(() =>
+  import('./components/SecondaryViews').then((m) => ({ default: m.ContactView }))
+);
+const FragranceDetailModal = lazy(() =>
+  import('./components/ModalsAndDrawers').then((m) => ({ default: m.FragranceDetailModal }))
+);
+const ShoppingBagDrawer = lazy(() =>
+  import('./components/ModalsAndDrawers').then((m) => ({ default: m.ShoppingBagDrawer }))
+);
+const WishlistDrawer = lazy(() =>
+  import('./components/ModalsAndDrawers').then((m) => ({ default: m.WishlistDrawer }))
+);
+const DiscoveryBuilderModal = lazy(() =>
+  import('./components/ModalsAndDrawers').then((m) => ({ default: m.DiscoveryBuilderModal }))
+);
+const ConsultationModal = lazy(() =>
+  import('./components/ModalsAndDrawers').then((m) => ({ default: m.ConsultationModal }))
+);
+const ClientVaultModal = lazy(() =>
+  import('./components/ModalsAndDrawers').then((m) => ({ default: m.ClientVaultModal }))
+);
+const ConciergeChatbot = lazy(() =>
+  import('./components/ConciergeChatbot').then((m) => ({ default: m.ConciergeChatbot }))
+);
 import {
   CART_STORAGE_KEYS,
   OrderedItemSnapshot,
@@ -181,16 +204,30 @@ export default function App() {
   const [consultationOpen, setConsultationOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [chatbotMounted, setChatbotMounted] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
 
-  const commitBagUpdate = (updater: (prev: BagItem[]) => BagItem[]) => {
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => setChatbotMounted(true), { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setChatbotMounted(true), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const commitBagUpdate = useCallback((updater: (prev: BagItem[]) => BagItem[]) => {
     const next = updater(bagItemsRef.current);
     bagItemsRef.current = next;
     saveBagToStorage(next);
     setBagItems(next);
-  };
+  }, []);
 
-  const showToast = (nextToast: ToastState) => {
+  const showToast = useCallback((nextToast: ToastState) => {
     setToast(nextToast);
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
@@ -198,7 +235,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
     }, 3500);
-  };
+  }, []);
 
   // Sync Shopping Bag to localStorage and keep cross-tab updates consistent
   useEffect(() => {
@@ -356,16 +393,16 @@ export default function App() {
     );
   };
 
-  const clearAllFilters = () => {
+  const clearAllFilters = useCallback(() => {
     setSelectedFamilies([]);
     setSelectedConcentrations([]);
     setSelectedCharacters([]);
     setSelectedSillage(null);
     setMaxPriceUsd(650);
     setSearchQuery('');
-  };
+  }, []);
 
-  const toggleWishlist = (id: string) => {
+  const toggleWishlist = useCallback((id: string) => {
     const frag = FRAGRANCES.find((f) => f.id === id);
     setWishlistIds((prev) => {
       const exists = prev.includes(id);
@@ -380,9 +417,9 @@ export default function App() {
       }
       return exists ? prev.filter((item) => item !== id) : [...prev, id];
     });
-  };
+  }, [showToast]);
 
-  const handleAddToBag = (fragrance: Fragrance, sizeMl: 50 | 100, engraving?: string) => {
+  const handleAddToBag = useCallback((fragrance: Fragrance, sizeMl: 50 | 100, engraving?: string) => {
     const unitPriceUsd = sizeMl === 50 ? fragrance.price50Usd : fragrance.price100Usd;
     const key = `${fragrance.id}-${sizeMl}-${engraving ?? 'plain'}`;
 
@@ -412,9 +449,9 @@ export default function App() {
       actionLabel: 'View Bag',
       onAction: () => setBagOpen(true),
     });
-  };
+  }, [commitBagUpdate, showToast]);
 
-  const handleAddDiscoverySet = (selectedNames: string[]) => {
+  const handleAddDiscoverySet = useCallback((selectedNames: string[]) => {
     const key = `discovery-${selectedNames.join('-')}`;
     commitBagUpdate((prev) => {
       const existing = prev.find((item) => item.key === key);
@@ -438,9 +475,9 @@ export default function App() {
       message: 'Bespoke Discovery Trio added to your bag',
     });
     setBagOpen(true);
-  };
+  }, [commitBagUpdate, showToast]);
 
-  const handleUpdateQuantity = (key: string, delta: number) => {
+  const handleUpdateQuantity = useCallback((key: string, delta: number) => {
     commitBagUpdate((prev) =>
       prev
         .map((item) =>
@@ -448,23 +485,23 @@ export default function App() {
         )
         .filter((item) => item.quantity > 0)
     );
-  };
+  }, [commitBagUpdate]);
 
-  const handleRemoveItem = (key: string) => {
+  const handleRemoveItem = useCallback((key: string) => {
     commitBagUpdate((prev) => prev.filter((item) => item.key !== key));
     showToast({ message: 'Item removed from your shopping bag' });
-  };
+  }, [commitBagUpdate, showToast]);
 
-  const handleSetItemQuantity = (key: string, quantity: number) => {
+  const handleSetItemQuantity = useCallback((key: string, quantity: number) => {
     commitBagUpdate((prev) => {
       if (quantity <= 0) {
         return prev.filter((item) => item.key !== key);
       }
       return prev.map((item) => (item.key === key ? { ...item, quantity } : item));
     });
-  };
+  }, [commitBagUpdate]);
 
-  const handleSwitchBagItemSize = (key: string, nextSizeMl: 50 | 100) => {
+  const handleSwitchBagItemSize = useCallback((key: string, nextSizeMl: 50 | 100) => {
     commitBagUpdate((prev) => {
       const target = prev.find((item) => item.key === key);
       if (!target || target.type !== 'fragrance' || !target.fragrance || target.sizeMl === nextSizeMl) {
@@ -491,14 +528,14 @@ export default function App() {
           : item
       );
     });
-  };
+  }, [commitBagUpdate]);
 
-  const handleClearBag = () => {
+  const handleClearBag = useCallback(() => {
     commitBagUpdate(() => []);
     showToast({ message: 'Shopping bag cleared' });
-  };
+  }, [commitBagUpdate, showToast]);
 
-  const handleApplyConciergeCatalogFilter = (filter: {
+  const handleApplyConciergeCatalogFilter = useCallback((filter: {
     query?: string;
     family?: OlfactoryFamily;
     concentration?: ConcentrationType;
@@ -515,9 +552,9 @@ export default function App() {
     if (typeof filter.maxPriceUsd === 'number') setMaxPriceUsd(filter.maxPriceUsd);
     setCurrentRoute('fragrances');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [clearAllFilters]);
 
-  const handlePlaceOrder = (
+  const handlePlaceOrder = useCallback((
     order: OrderRecord,
     orderedItems?: OrderedItemSnapshot[]
   ) => {
@@ -540,9 +577,9 @@ export default function App() {
       actionLabel: 'Track Order',
       onAction: () => setAccountOpen(true),
     });
-  };
+  }, [commitBagUpdate, showToast]);
 
-  const handleSelectCategoryFilter = (category: {
+  const handleSelectCategoryFilter = useCallback((category: {
     family?: 'Oriental & Amber';
     concentration?: 'Pure Absolute Flacon';
     character?: 'Pour Homme' | 'Pour Femme' | 'Unisex';
@@ -553,9 +590,9 @@ export default function App() {
     if (category.character) setSelectedCharacters([category.character]);
     setCurrentRoute('fragrances');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [clearAllFilters]);
 
-  const handleAddReview = (review: Omit<ClientReview, 'id' | 'date'>) => {
+  const handleAddReview = useCallback((review: Omit<ClientReview, 'id' | 'date'>) => {
     const newReview: ClientReview = {
       ...review,
       id: `rev-${Date.now()}`,
@@ -567,14 +604,14 @@ export default function App() {
     };
     setReviews((prev) => [newReview, ...prev]);
     showToast({ message: 'Thank you — your review has been published.' });
-  };
+  }, [showToast]);
 
-  const handleSubscribeNewsletter = (emailAddress: string) => {
+  const handleSubscribeNewsletter = useCallback((emailAddress: string) => {
     setSubscribedEmail(emailAddress);
     showToast({ message: `Subscribed ${emailAddress} to Connoisseurs Circle` });
-  };
+  }, [showToast]);
 
-  const handleFilterNavSelection = (filter: NavFilterSelection) => {
+  const handleFilterNavSelection = useCallback((filter: NavFilterSelection) => {
     if (filter.reset) {
       clearAllFilters();
     } else {
@@ -585,15 +622,15 @@ export default function App() {
     }
     setCurrentRoute('fragrances');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [clearAllFilters]);
 
-  const scrollToCollection = () => {
+  const scrollToCollection = useCallback(() => {
     clearAllFilters();
     setCurrentRoute('fragrances');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [clearAllFilters]);
 
-  const handleViewSearchResults = () => {
+  const handleViewSearchResults = useCallback(() => {
     setSelectedFamilies([]);
     setSelectedConcentrations([]);
     setSelectedCharacters([]);
@@ -601,7 +638,18 @@ export default function App() {
     setMaxPriceUsd(650);
     setCurrentRoute('fragrances');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
+
+  const openDiscoveryBuilder = useCallback(() => setDiscoveryBuilderOpen(true), []);
+  const openAccountModal = useCallback(() => setAccountOpen(true), []);
+  const handleFooterFilterConcentration = useCallback((conc: string) => {
+    clearAllFilters();
+    setSelectedConcentrations([conc as ConcentrationType]);
+  }, [clearAllFilters]);
+  const handleSocialNotify = useCallback(
+    (channel: string) => showToast({ message: `Follow AURA NOIR on ${channel}` }),
+    [showToast]
+  );
 
   const bagCount = useMemo(() => bagItems.reduce((sum, item) => sum + item.quantity, 0), [bagItems]);
   const bagTotalUsd = useMemo(
@@ -645,7 +693,7 @@ export default function App() {
               onAddToBag={handleAddToBag}
               onSelectFragrance={setActiveFragrance}
               onSelectCategoryFilter={handleSelectCategoryFilter}
-              onOpenDiscoveryBuilder={() => setDiscoveryBuilderOpen(true)}
+              onOpenDiscoveryBuilder={openDiscoveryBuilder}
               onNavigate={setCurrentRoute}
               onExploreCollection={scrollToCollection}
             />
@@ -658,84 +706,89 @@ export default function App() {
           </>
         )}
 
-        {currentRoute === 'fragrances' && (
-          <CatalogView
-            fragrances={filteredFragrances}
-            allFragrancesCount={FRAGRANCES.length}
-            selectedFamilies={selectedFamilies}
-            onToggleFamily={toggleFamily}
-            selectedConcentrations={selectedConcentrations}
-            onToggleConcentration={toggleConcentration}
-            selectedCharacters={selectedCharacters}
-            onToggleCharacter={toggleCharacter}
-            selectedSillage={selectedSillage}
-            onSelectSillage={setSelectedSillage}
-            maxPriceUsd={maxPriceUsd}
-            onMaxPriceChange={setMaxPriceUsd}
-            searchQuery={searchQuery}
-            onClearSearch={() => setSearchQuery('')}
-            onClearAllFilters={clearAllFilters}
-            sortBy={sortBy}
-            onSortChange={setSortBy}
-            currency={currency}
-            wishlistIds={wishlistIds}
-            onToggleWishlist={toggleWishlist}
-            onAddToBag={handleAddToBag}
-            onSelectFragrance={setActiveFragrance}
-            onNavigate={setCurrentRoute}
-            onOpenDiscoveryBuilder={() => setDiscoveryBuilderOpen(true)}
-            onOpenConsultation={() => setConsultationOpen(true)}
-          />
-        )}
+        <Suspense
+          fallback={
+            currentRoute !== 'home' ? (
+              <div className="min-h-[60vh] flex items-center justify-center bg-[#100d09]">
+                <div className="w-8 h-8 rounded-full border-2 border-[#efb75a]/30 border-t-[#efb75a] animate-spin" />
+              </div>
+            ) : null
+          }
+        >
+          {currentRoute === 'fragrances' && (
+            <CatalogView
+              fragrances={filteredFragrances}
+              allFragrancesCount={FRAGRANCES.length}
+              selectedFamilies={selectedFamilies}
+              onToggleFamily={toggleFamily}
+              selectedConcentrations={selectedConcentrations}
+              onToggleConcentration={toggleConcentration}
+              selectedCharacters={selectedCharacters}
+              onToggleCharacter={toggleCharacter}
+              selectedSillage={selectedSillage}
+              onSelectSillage={setSelectedSillage}
+              maxPriceUsd={maxPriceUsd}
+              onMaxPriceChange={setMaxPriceUsd}
+              searchQuery={searchQuery}
+              onClearSearch={() => setSearchQuery('')}
+              onClearAllFilters={clearAllFilters}
+              sortBy={sortBy}
+              onSortChange={setSortBy}
+              currency={currency}
+              wishlistIds={wishlistIds}
+              onToggleWishlist={toggleWishlist}
+              onAddToBag={handleAddToBag}
+              onSelectFragrance={setActiveFragrance}
+              onNavigate={setCurrentRoute}
+              onOpenDiscoveryBuilder={openDiscoveryBuilder}
+              onOpenConsultation={() => setConsultationOpen(true)}
+            />
+          )}
 
-        {currentRoute === 'collections' && (
-          <CollectionsView
-            currency={currency}
-            onFilterByFamily={(family) => {
-              clearAllFilters();
-              setSelectedFamilies([family]);
-              setCurrentRoute('fragrances');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onSelectFragrance={setActiveFragrance}
-          />
-        )}
+          {currentRoute === 'collections' && (
+            <CollectionsView
+              currency={currency}
+              onFilterByFamily={(family) => {
+                clearAllFilters();
+                setSelectedFamilies([family]);
+                setCurrentRoute('fragrances');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onSelectFragrance={setActiveFragrance}
+            />
+          )}
 
-        {currentRoute === 'the-art-of-olfaction' && (
-          <ArtOfOlfactionView
-            onNavigate={setCurrentRoute}
-            onOpenConsultation={() => setConsultationOpen(true)}
-          />
-        )}
+          {currentRoute === 'the-art-of-olfaction' && (
+            <ArtOfOlfactionView
+              onNavigate={setCurrentRoute}
+              onOpenConsultation={() => setConsultationOpen(true)}
+            />
+          )}
 
-        {currentRoute === 'journal' && (
-          <JournalView
-            onSelectFragrance={setActiveFragrance}
-            onNavigate={setCurrentRoute}
-          />
-        )}
+          {currentRoute === 'journal' && (
+            <JournalView
+              onSelectFragrance={setActiveFragrance}
+              onNavigate={setCurrentRoute}
+            />
+          )}
 
-        {currentRoute === 'boutiques' && (
-          <BoutiquesView onOpenConsultation={() => setConsultationOpen(true)} />
-        )}
+          {currentRoute === 'boutiques' && (
+            <BoutiquesView onOpenConsultation={() => setConsultationOpen(true)} />
+          )}
 
-        {currentRoute === 'contact' && <ContactView />}
+          {currentRoute === 'contact' && <ContactView />}
+        </Suspense>
       </main>
 
       <Footer
         isHome={currentRoute === 'home'}
         onNavigate={setCurrentRoute}
-        onFilterConcentration={(conc) => {
-          clearAllFilters();
-          setSelectedConcentrations([conc as ConcentrationType]);
-        }}
-        onOpenDiscoveryBuilder={() => setDiscoveryBuilderOpen(true)}
-        onOpenAccount={() => setAccountOpen(true)}
+        onFilterConcentration={handleFooterFilterConcentration}
+        onOpenDiscoveryBuilder={openDiscoveryBuilder}
+        onOpenAccount={openAccountModal}
         subscribedEmail={subscribedEmail}
         onSubscribeNewsletter={handleSubscribeNewsletter}
-        onSocialNotify={(channel) =>
-          showToast({ message: `Follow AURA NOIR on ${channel}` })
-        }
+        onSocialNotify={handleSocialNotify}
       />
 
       {/* Non-blocking Toast Notification */}
@@ -772,79 +825,93 @@ export default function App() {
         </div>
       )}
 
-      {/* Interactive Modals & Drawers */}
-      {activeFragrance && (
-        <FragranceDetailModal
-          fragrance={activeFragrance}
-          currency={currency}
-          isWishlisted={wishlistIds.includes(activeFragrance.id)}
-          onToggleWishlist={toggleWishlist}
-          onAddToBag={handleAddToBag}
-          onClose={() => setActiveFragrance(null)}
-        />
-      )}
+      {/* Lazy-Loaded Interactive Modals & Drawers */}
+      <Suspense fallback={null}>
+        {activeFragrance && (
+          <FragranceDetailModal
+            fragrance={activeFragrance}
+            currency={currency}
+            isWishlisted={wishlistIds.includes(activeFragrance.id)}
+            onToggleWishlist={toggleWishlist}
+            onAddToBag={handleAddToBag}
+            onClose={() => setActiveFragrance(null)}
+          />
+        )}
 
-      <ShoppingBagDrawer
-        isOpen={bagOpen}
-        items={bagItems}
-        currency={currency}
-        onClose={() => setBagOpen(false)}
-        onUpdateQuantity={handleUpdateQuantity}
-        onRemoveItem={handleRemoveItem}
-        onPlaceOrder={handlePlaceOrder}
-      />
+        {bagOpen && (
+          <ShoppingBagDrawer
+            isOpen={bagOpen}
+            items={bagItems}
+            currency={currency}
+            onClose={() => setBagOpen(false)}
+            onUpdateQuantity={handleUpdateQuantity}
+            onRemoveItem={handleRemoveItem}
+            onPlaceOrder={handlePlaceOrder}
+          />
+        )}
 
-      <WishlistDrawer
-        isOpen={wishlistOpen}
-        wishlistIds={wishlistIds}
-        currency={currency}
-        onClose={() => setWishlistOpen(false)}
-        onToggleWishlist={toggleWishlist}
-        onAddToBag={handleAddToBag}
-        onSelectFragrance={setActiveFragrance}
-      />
+        {wishlistOpen && (
+          <WishlistDrawer
+            isOpen={wishlistOpen}
+            wishlistIds={wishlistIds}
+            currency={currency}
+            onClose={() => setWishlistOpen(false)}
+            onToggleWishlist={toggleWishlist}
+            onAddToBag={handleAddToBag}
+            onSelectFragrance={setActiveFragrance}
+          />
+        )}
 
-      <DiscoveryBuilderModal
-        isOpen={discoveryBuilderOpen}
-        currency={currency}
-        onClose={() => setDiscoveryBuilderOpen(false)}
-        onAddDiscoverySet={handleAddDiscoverySet}
-      />
+        {discoveryBuilderOpen && (
+          <DiscoveryBuilderModal
+            isOpen={discoveryBuilderOpen}
+            currency={currency}
+            onClose={() => setDiscoveryBuilderOpen(false)}
+            onAddDiscoverySet={handleAddDiscoverySet}
+          />
+        )}
 
-      <ConsultationModal
-        isOpen={consultationOpen}
-        onClose={() => setConsultationOpen(false)}
-      />
+        {consultationOpen && (
+          <ConsultationModal
+            isOpen={consultationOpen}
+            onClose={() => setConsultationOpen(false)}
+          />
+        )}
 
-      <ClientVaultModal
-        isOpen={accountOpen}
-        orders={orders}
-        currency={currency}
-        onClose={() => setAccountOpen(false)}
-      />
+        {accountOpen && (
+          <ClientVaultModal
+            isOpen={accountOpen}
+            orders={orders}
+            currency={currency}
+            onClose={() => setAccountOpen(false)}
+          />
+        )}
 
-      <ConciergeChatbot
-        currentRoute={currentRoute}
-        currency={currency}
-        wishlistIds={wishlistIds}
-        bagItems={bagItems}
-        onNavigate={setCurrentRoute}
-        onApplyCatalogFilter={handleApplyConciergeCatalogFilter}
-        onSelectFragrance={setActiveFragrance}
-        onAddToBag={handleAddToBag}
-        onUpdateBagQuantity={handleUpdateQuantity}
-        onSetBagItemQuantity={handleSetItemQuantity}
-        onSwitchBagItemSize={handleSwitchBagItemSize}
-        onRemoveBagItem={handleRemoveItem}
-        onClearBag={handleClearBag}
-        onToggleWishlist={toggleWishlist}
-        onOpenBagDrawer={() => setBagOpen(true)}
-        onOpenWishlistDrawer={() => setWishlistOpen(true)}
-        onOpenDiscoveryBuilder={() => setDiscoveryBuilderOpen(true)}
-        onOpenConsultation={() => setConsultationOpen(true)}
-        onOpenAccount={() => setAccountOpen(true)}
-        onSetCurrency={setCurrency}
-      />
+        {chatbotMounted && (
+          <ConciergeChatbot
+            currentRoute={currentRoute}
+            currency={currency}
+            wishlistIds={wishlistIds}
+            bagItems={bagItems}
+            onNavigate={setCurrentRoute}
+            onApplyCatalogFilter={handleApplyConciergeCatalogFilter}
+            onSelectFragrance={setActiveFragrance}
+            onAddToBag={handleAddToBag}
+            onUpdateBagQuantity={handleUpdateQuantity}
+            onSetBagItemQuantity={handleSetItemQuantity}
+            onSwitchBagItemSize={handleSwitchBagItemSize}
+            onRemoveBagItem={handleRemoveItem}
+            onClearBag={handleClearBag}
+            onToggleWishlist={toggleWishlist}
+            onOpenBagDrawer={() => setBagOpen(true)}
+            onOpenWishlistDrawer={() => setWishlistOpen(true)}
+            onOpenDiscoveryBuilder={openDiscoveryBuilder}
+            onOpenConsultation={() => setConsultationOpen(true)}
+            onOpenAccount={openAccountModal}
+            onSetCurrency={setCurrency}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

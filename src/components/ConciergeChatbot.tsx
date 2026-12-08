@@ -733,6 +733,10 @@ export function ConciergeChatbot({
                                     <img
                                       src={DISCOVERY_TRIO_IMAGE}
                                       alt="Bespoke Discovery Trio"
+                                      width={56}
+                                      height={64}
+                                      loading="lazy"
+                                      decoding="async"
                                       className="w-full h-full object-cover"
                                     />
                                   )}

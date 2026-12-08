@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Truck,
   ShieldCheck,
@@ -44,7 +44,7 @@ interface HomeBenefitsAndCategoriesProps {
 
 const BEST_SELLER_IDS = ['oud-celeste', 'aurum-oudh', 'ambre-nocturne', 'rose-imperiale'];
 
-export function HomeBenefitsAndCategories({
+export const HomeBenefitsAndCategories = React.memo(function HomeBenefitsAndCategories({
   currency,
   wishlistIds,
   onToggleWishlist,
@@ -295,7 +295,7 @@ export function HomeBenefitsAndCategories({
                         : `Add ${fragrance.name} to Wishlist`
                     }
                     aria-pressed={isWishlisted}
-                    className={`absolute top-3 right-3 w-8 h-8 bg-[#080704]/80 backdrop-blur-md border border-[#2d251b] rounded-full flex items-center justify-center transition-colors ${
+                    className={`absolute top-3 right-3 w-8 h-8 bg-[#080704]/90 border border-[#2d251b] rounded-full flex items-center justify-center transition-colors ${
                       isWishlisted
                         ? 'text-[#efb75a] border-[#efb75a]/75'
                         : 'text-[#f5efe6]/85 hover:text-[#efb75a]'
@@ -460,6 +460,73 @@ export function HomeBenefitsAndCategories({
       </section>
     </div>
   );
+});
+
+function LazyMaisonVideo() {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(false);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (typeof IntersectionObserver === 'undefined') {
+      setShouldLoad(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting) {
+          setShouldLoad(true);
+          if (!prefersReducedMotion) {
+            videoRef.current?.play().catch(() => {});
+          }
+        } else {
+          videoRef.current?.pause();
+        }
+      },
+      { rootMargin: '250px 0px' }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={containerRef}
+      className="lg:col-span-4 h-[380px] sm:h-[420px] lg:h-auto bg-black border border-[#2d251b] rounded-xl overflow-hidden relative flex items-center justify-center"
+    >
+      <video
+        ref={videoRef}
+        src={shouldLoad ? '/assets/aistudio/final_5_bottles_14738c96_opt.mp4' : undefined}
+        autoPlay={shouldLoad}
+        loop
+        muted
+        playsInline
+        preload="none"
+        aria-label="AURA NOIR luxury perfume showcase animation"
+        className="w-full h-full lg:absolute lg:inset-0 object-contain select-none pointer-events-none"
+      />
+      <div
+        className="hidden sm:block absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-black to-transparent pointer-events-none"
+        aria-hidden="true"
+      />
+      <div
+        className="hidden sm:block absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-black to-transparent pointer-events-none"
+        aria-hidden="true"
+      />
+    </div>
+  );
 }
 
 interface HomeEditorialAndCommunityProps {
@@ -469,7 +536,7 @@ interface HomeEditorialAndCommunityProps {
   onSelectFragrance: (fragrance: Fragrance) => void;
 }
 
-export function HomeEditorialAndCommunity({
+export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCommunity({
   reviews,
   onAddReview,
   onNavigate,
@@ -825,29 +892,10 @@ export function HomeEditorialAndCommunity({
             </div>
           </div>
 
-          {/* Right: Uploaded Perfume Animation Video (replaces Newsletter box) */}
-          <div className="lg:col-span-4 h-[380px] sm:h-[420px] lg:h-auto bg-black border border-[#2d251b] rounded-xl overflow-hidden relative flex items-center justify-center">
-            <video
-              src="/assets/aistudio/final_5_bottles_14738c96.mp4"
-              autoPlay
-              loop
-              muted
-              playsInline
-              preload="auto"
-              aria-label="AURA NOIR luxury perfume showcase animation"
-              className="w-full h-full lg:absolute lg:inset-0 object-contain select-none pointer-events-none"
-            />
-            <div
-              className="hidden sm:block absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-black to-transparent pointer-events-none"
-              aria-hidden="true"
-            />
-            <div
-              className="hidden sm:block absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-black to-transparent pointer-events-none"
-              aria-hidden="true"
-            />
-          </div>
+          {/* Right: Optimized Lazy-Loaded Perfume Animation Video */}
+          <LazyMaisonVideo />
         </div>
       </section>
     </div>
   );
-}
+});

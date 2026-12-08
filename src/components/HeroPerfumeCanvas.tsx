@@ -176,6 +176,44 @@ function renderBottle(
   ctx.restore();
 }
 
+interface StageGradients {
+  bg: CanvasGradient;
+  line: CanvasGradient;
+  floor: CanvasGradient;
+  vignette: CanvasGradient;
+}
+
+const stageGradientCache = new WeakMap<CanvasRenderingContext2D, StageGradients>();
+
+function getStageGradients(ctx: CanvasRenderingContext2D): StageGradients {
+  const cached = stageGradientCache.get(ctx);
+  if (cached) return cached;
+
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0b0c0d');
+  bg.addColorStop(0.62, '#181a1b');
+  bg.addColorStop(0.7, '#0a0a0a');
+  bg.addColorStop(1, '#030303');
+
+  const line = ctx.createLinearGradient(0, 0, W, 0);
+  line.addColorStop(0, 'rgba(255,255,255,0)');
+  line.addColorStop(0.5, 'rgba(255,248,235,0.8)');
+  line.addColorStop(1, 'rgba(255,255,255,0)');
+
+  const floor = ctx.createLinearGradient(0, HZ, 0, H);
+  floor.addColorStop(0, 'rgba(255,255,255,0.07)');
+  floor.addColorStop(0.4, 'rgba(0,0,0,0.25)');
+  floor.addColorStop(1, 'rgba(0,0,0,0.70)');
+
+  const vignette = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.8);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.65)');
+
+  const created = { bg, line, floor, vignette };
+  stageGradientCache.set(ctx, created);
+  return created;
+}
+
 function drawFrame(
   ctx: CanvasRenderingContext2D,
   t: number,
@@ -183,6 +221,7 @@ function drawFrame(
 ) {
   if (!items || items.length === 0) return;
   const numItems = items.length;
+  const stage = getStageGradients(ctx);
 
   // Ensure positive modulo for time t and item index k
   const safeT = ((t % T) + T) % T;
@@ -200,13 +239,8 @@ function drawFrame(
   const tn = [0, 1, 2].map((i) => lerp(a[i], b[i], pe));
 
   // Stage background gradient matching original animation
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#0b0c0d');
-  g.addColorStop(0.62, '#181a1b');
-  g.addColorStop(0.7, '#0a0a0a');
-  g.addColorStop(1, '#030303');
   ctx.globalAlpha = 1;
-  ctx.fillStyle = g;
+  ctx.fillStyle = stage.bg;
   ctx.fillRect(0, 0, W, H);
 
   // Ethereal stage light beams
@@ -236,19 +270,11 @@ function drawFrame(
   ctx.restore();
 
   // Horizon line
-  const ln = ctx.createLinearGradient(0, 0, W, 0);
-  ln.addColorStop(0, 'rgba(255,255,255,0)');
-  ln.addColorStop(0.5, 'rgba(255,248,235,0.8)');
-  ln.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = ln;
+  ctx.fillStyle = stage.line;
   ctx.fillRect(0, HZ - 1, W, 2);
 
   // Floor subtle sheen
-  const fl = ctx.createLinearGradient(0, HZ, 0, H);
-  fl.addColorStop(0, 'rgba(255,255,255,0.07)');
-  fl.addColorStop(0.4, 'rgba(0,0,0,0.25)');
-  fl.addColorStop(1, 'rgba(0,0,0,0.70)');
-  ctx.fillStyle = fl;
+  ctx.fillStyle = stage.floor;
   ctx.fillRect(0, HZ, W, H - HZ);
 
   // Bottles on the scroll track (sorted back to front)
@@ -298,10 +324,7 @@ function drawFrame(
   ctx.restore();
 
   // Outer stage vignette
-  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.8);
-  v.addColorStop(0, 'rgba(0,0,0,0)');
-  v.addColorStop(1, 'rgba(0,0,0,0.65)');
-  ctx.fillStyle = v;
+  ctx.fillStyle = stage.vignette;
   ctx.fillRect(0, 0, W, H);
 }
 
@@ -309,35 +332,110 @@ export function HeroPerfumeCanvas({ className = '' }: HeroPerfumeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    let animId: number;
+    const cv = canvasRef.current;
+    if (!cv) return;
+
+    let animId = 0;
     let isCancelled = false;
+    let isVisible = false;
+    let hasStartedLoad = false;
+    let loadedItems: LoadedItem[] | null = null;
+    let baseTime = 0;
+    let lastTime: number | null = null;
 
-    loadItems().then((items) => {
-      if (isCancelled || !canvasRef.current || !items || items.length === 0) return;
-      const cv = canvasRef.current;
-      const ctx = cv.getContext('2d');
-      if (!ctx) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      let baseTime = 0;
-      let lastTime: number | null = null;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
 
-      const loop = (now: number) => {
-        if (lastTime === null) {
-          lastTime = now;
-        }
-        const delta = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
-        baseTime += delta;
+    const stopLoop = () => {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+      lastTime = null;
+    };
+
+    const loop = (now: number) => {
+      if (isCancelled || !isVisible || document.visibilityState !== 'visible' || !loadedItems) {
+        stopLoop();
+        return;
+      }
+      if (lastTime === null) {
         lastTime = now;
-        drawFrame(ctx, baseTime, items);
-        animId = requestAnimationFrame(loop);
-      };
-
+      }
+      const delta = Math.max(0, Math.min(0.1, (now - lastTime) / 1000));
+      baseTime += delta;
+      lastTime = now;
+      drawFrame(ctx, baseTime, loadedItems);
       animId = requestAnimationFrame(loop);
-    });
+    };
+
+    const startIfReady = () => {
+      if (isCancelled || !loadedItems || !isVisible || document.visibilityState !== 'visible') {
+        return;
+      }
+      if (prefersReducedMotion) {
+        drawFrame(ctx, 0, loadedItems);
+        return;
+      }
+      if (!animId) {
+        animId = requestAnimationFrame(loop);
+      }
+    };
+
+    const triggerLoad = () => {
+      if (hasStartedLoad) return;
+      hasStartedLoad = true;
+      loadItems().then((items) => {
+        if (isCancelled || !items || items.length === 0) return;
+        loadedItems = items;
+        drawFrame(ctx, baseTime, items);
+        startIfReady();
+      });
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        startIfReady();
+      } else {
+        stopLoop();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          if (entry.isIntersecting) {
+            isVisible = true;
+            triggerLoad();
+            startIfReady();
+          } else {
+            isVisible = false;
+            stopLoop();
+          }
+        },
+        { rootMargin: '350px 0px' }
+      );
+      observer.observe(cv);
+    } else {
+      isVisible = true;
+      triggerLoad();
+    }
 
     return () => {
       isCancelled = true;
-      if (animId) cancelAnimationFrame(animId);
+      stopLoop();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      observer?.disconnect();
     };
   }, []);
 

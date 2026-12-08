@@ -13,7 +13,7 @@ interface FooterProps {
   onSocialNotify?: (channel: string) => void;
 }
 
-export function Footer({
+export const Footer = React.memo(function Footer({
   isHome = false,
   onNavigate,
   onFilterConcentration,
@@ -515,4 +515,4 @@ export function Footer({
       </div>
     </footer>
   );
-}
+});

@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { Fragrance, DISCOVERY_TRIO_IMAGE } from '../data/fragrances';
 
+function toWebpPath(src: string): string | null {
+  if (!src.startsWith('/assets/aistudio/')) return null;
+  if (!/\.(png|jpe?g)$/i.test(src)) return null;
+  return src.replace(/\.(png|jpe?g)$/i, '.webp');
+}
+
 export function AuraNoirEmblem({ className = 'w-8 h-8' }: { className?: string }) {
   return (
     <svg
@@ -192,18 +198,24 @@ export function FragranceVisual({
     fragrance.image.startsWith('/assets/aistudio/') &&
     !imgFailed;
 
-  if (hasGenuinePhoto) {
+  if (hasGenuinePhoto && fragrance.image) {
+    const webpSrc = toWebpPath(fragrance.image);
     return (
-      <img
-        src={fragrance.image}
-        alt={`${fragrance.name} — ${fragrance.concentration} flacon`}
-        referrerPolicy="no-referrer"
-        loading={priority ? 'eager' : 'lazy'}
-        decoding="async"
-        fetchPriority={priority ? 'high' : 'auto'}
-        onError={() => setImgFailed(true)}
-        className={`w-full h-full object-cover object-center ${className}`}
-      />
+      <picture className="block w-full h-full">
+        {webpSrc && <source type="image/webp" srcSet={webpSrc} />}
+        <img
+          src={fragrance.image}
+          alt={`${fragrance.name} — ${fragrance.concentration} flacon`}
+          width={800}
+          height={620}
+          referrerPolicy="no-referrer"
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'low'}
+          onError={() => setImgFailed(true)}
+          className={`w-full h-full object-cover object-center ${className}`}
+        />
+      </picture>
     );
   }
 
@@ -242,10 +254,12 @@ export function DiscoveryTrioVisual({ priority = false }: { priority?: boolean }
       <img
         src={DISCOVERY_TRIO_IMAGE}
         alt="The Bespoke Discovery Trio presentation coffret with three 5ml glass perfume vaporisateurs"
+        width={800}
+        height={600}
         referrerPolicy="no-referrer"
         loading={priority ? 'eager' : 'lazy'}
         decoding="async"
-        fetchPriority={priority ? 'high' : 'auto'}
+        fetchPriority={priority ? 'high' : 'low'}
         onError={() => setImgFailed(true)}
         className="w-full h-full object-cover"
       />
