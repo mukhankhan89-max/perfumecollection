@@ -23,6 +23,7 @@ import {
   formatPrice,
 } from '../data/fragrances';
 import { AuraNoirEmblem, FragranceVisual } from './AuraVisuals';
+import { searchFragrancesByName } from '../utils/fragranceSearch';
 
 export interface NavFilterSelection {
   family?: OlfactoryFamily;
@@ -35,6 +36,7 @@ interface HeaderProps {
   currentRoute: PageRoute;
   onNavigate: (route: PageRoute) => void;
   onScrollToCollection: () => void;
+  onViewSearchResults?: () => void;
   onFilterNavSelection: (filter: NavFilterSelection) => void;
   onOpenDiscoveryBuilder: () => void;
   searchQuery: string;
@@ -96,6 +98,7 @@ export function Header({
   currentRoute,
   onNavigate,
   onScrollToCollection,
+  onViewSearchResults,
   onFilterNavSelection,
   onOpenDiscoveryBuilder,
   searchQuery,
@@ -116,6 +119,7 @@ export function Header({
   const [mobileAccordion, setMobileAccordion] = useState<'shop' | 'categories' | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [currencyDropdownOpen, setCurrencyDropdownOpen] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
 
   const headerRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
@@ -171,25 +175,22 @@ export function Header({
     };
   }, []);
 
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return FRAGRANCES.filter((frag) => {
-      const haystack = [
-        frag.name,
-        frag.subtitle,
-        frag.family,
-        frag.concentration,
-        ...frag.accords,
-        ...frag.notes.top,
-        ...frag.notes.heart,
-        ...frag.notes.base,
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
-    });
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [searchQuery]);
+
+  const searchResults = useMemo(() => {
+    if (!debouncedQuery.trim()) return [];
+    return searchFragrancesByName(debouncedQuery, FRAGRANCES);
+  }, [debouncedQuery]);
 
   const handleNavClick = (route: PageRoute) => {
     setMenuDrawerOpen(false);
@@ -220,7 +221,9 @@ export function Header({
     setSearchFocused(false);
     setMenuDrawerOpen(false);
     setMobileSearchOpen(false);
-    if (currentRoute === 'home') {
+    if (onViewSearchResults) {
+      onViewSearchResults();
+    } else if (currentRoute === 'home') {
       onScrollToCollection();
     } else {
       onNavigate('fragrances');
@@ -529,12 +532,12 @@ export function Header({
               </button>
             </div>
 
-            {searchFocused && searchQuery.trim().length > 0 && (
-              <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-[#150f0c] border border-[#2d251b] rounded-lg shadow-2xl overflow-hidden z-50">
+            {searchFocused && debouncedQuery.trim().length > 0 && (
+              <div className="absolute right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-24px)] bg-[#150f0c] border border-[#2d251b] rounded-lg shadow-2xl overflow-hidden z-50">
                 <div className="px-4 py-2.5 bg-[#080704] border-b border-[#26221d] flex items-center justify-between">
                   <span className="text-[10px] uppercase tracking-widest text-[#9f9282] tabular-nums">
                     {searchResults.length} Matching{' '}
-                    {searchResults.length === 1 ? 'Creation' : 'Creations'}
+                    {searchResults.length === 1 ? 'Product' : 'Products'}
                   </span>
                   <button
                     type="button"
@@ -547,15 +550,15 @@ export function Header({
 
                 {searchResults.length === 0 ? (
                   <div className="p-5 text-center space-y-1.5">
-                    <p className="text-xs text-[#f5efe6]">No perfumes match "{searchQuery}"</p>
+                    <p className="text-xs font-medium text-[#f5efe6]">No products found</p>
                     <p className="text-[11px] text-[#9f9282]">
-                      Try searching by name, note, or family (e.g., Oud, Amber, Saffron).
+                      Try searching by product name (e.g., Rose, Oud, Amber).
                     </p>
                   </div>
                 ) : (
                   <>
-                    <div className="max-h-72 overflow-y-auto divide-y divide-[#26221d]">
-                      {searchResults.slice(0, 5).map((frag) => (
+                    <div className="max-h-80 overflow-y-auto divide-y divide-[#26221d]">
+                      {searchResults.slice(0, 6).map((frag) => (
                         <button
                           key={frag.id}
                           type="button"
@@ -584,7 +587,7 @@ export function Header({
                       onClick={handleViewAllSearchResults}
                       className="w-full px-4 py-2.5 bg-[#1e1813] hover:bg-[#26221d] border-t border-[#26221d] text-[10px] font-semibold uppercase tracking-widest text-[#efb75a] flex items-center justify-center gap-1.5 transition-colors"
                     >
-                      <span>View Results in Collection</span>
+                      <span>View All ({searchResults.length}) in Collection</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </>
@@ -696,15 +699,19 @@ export function Header({
             </button>
           </div>
 
-          {searchQuery.trim().length > 0 && (
+          {debouncedQuery.trim().length > 0 && (
             <div className="bg-[#150f0c] border border-[#26221d] rounded-md overflow-hidden max-h-[55dvh] overflow-y-auto">
               {searchResults.length === 0 ? (
-                <p className="p-3 text-xs text-[#9f9282] text-center">
-                  No perfumes found for &ldquo;{searchQuery}&rdquo;
+                <p className="p-3.5 text-xs text-[#9f9282] text-center">
+                  No products found
                 </p>
               ) : (
                 <div className="divide-y divide-[#26221d]">
-                  {searchResults.slice(0, 4).map((frag) => (
+                  <div className="px-3 py-2 bg-[#080704] text-[10px] uppercase tracking-widest text-[#9f9282] tabular-nums">
+                    {searchResults.length} Matching{' '}
+                    {searchResults.length === 1 ? 'Product' : 'Products'}
+                  </div>
+                  {searchResults.slice(0, 6).map((frag) => (
                     <button
                       key={frag.id}
                       type="button"
@@ -719,7 +726,7 @@ export function Header({
                           {frag.name}
                         </p>
                         <p className="text-[10px] text-[#9f9282] uppercase tracking-wider truncate">
-                          {frag.concentration}
+                          {frag.concentration} · {frag.family}
                         </p>
                       </div>
                       <span className="text-xs font-semibold text-[#f2bc61] tabular-nums">
@@ -732,7 +739,7 @@ export function Header({
                     onClick={handleViewAllSearchResults}
                     className="w-full py-2.5 text-[10px] font-semibold uppercase tracking-widest text-[#efb75a] text-center bg-[#080704]"
                   >
-                    Show All ({searchResults.length}) in Collection
+                    View All ({searchResults.length}) in Collection
                   </button>
                 </div>
               )}
@@ -785,15 +792,19 @@ export function Header({
               </button>
             </div>
 
-            {searchQuery.trim().length > 0 && (
+            {debouncedQuery.trim().length > 0 && (
               <div className="bg-[#150f0c] border border-[#26221d] rounded-md overflow-hidden">
                 {searchResults.length === 0 ? (
-                  <p className="p-3 text-xs text-[#9f9282] text-center">
-                    No perfumes found for "{searchQuery}"
+                  <p className="p-3.5 text-xs text-[#9f9282] text-center">
+                    No products found
                   </p>
                 ) : (
                   <div className="divide-y divide-[#26221d]">
-                    {searchResults.slice(0, 4).map((frag) => (
+                    <div className="px-3 py-2 bg-[#080704] text-[10px] uppercase tracking-widest text-[#9f9282] tabular-nums">
+                      {searchResults.length} Matching{' '}
+                      {searchResults.length === 1 ? 'Product' : 'Products'}
+                    </div>
+                    {searchResults.slice(0, 6).map((frag) => (
                       <button
                         key={frag.id}
                         type="button"
@@ -808,7 +819,7 @@ export function Header({
                             {frag.name}
                           </p>
                           <p className="text-[10px] text-[#9f9282] uppercase tracking-wider truncate">
-                            {frag.concentration}
+                            {frag.concentration} · {frag.family}
                           </p>
                         </div>
                         <span className="text-xs font-semibold text-[#f2bc61] tabular-nums">
@@ -821,7 +832,7 @@ export function Header({
                       onClick={handleViewAllSearchResults}
                       className="w-full py-2 text-[10px] font-semibold uppercase tracking-widest text-[#efb75a] text-center bg-[#080704]"
                     >
-                      Show All ({searchResults.length}) in Collection
+                      View All ({searchResults.length}) in Collection
                     </button>
                   </div>
                 )}

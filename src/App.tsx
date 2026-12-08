@@ -37,12 +37,21 @@ import {
   ClientVaultModal,
 } from './components/ModalsAndDrawers';
 import { ConciergeChatbot } from './components/ConciergeChatbot';
+import {
+  CART_STORAGE_KEYS,
+  OrderedItemSnapshot,
+  deductOrderedSnapshot,
+  deserializeBagItems,
+  loadPendingCheckout,
+  saveBagToStorage,
+} from './utils/cartOrderLogic';
+import { scoreFragranceNameMatch } from './utils/fragranceSearch';
 
 const STORAGE_KEYS = {
-  BAG: 'aura_noir_bag_v1',
+  BAG: CART_STORAGE_KEYS.BAG,
   WISHLIST: 'aura_noir_wishlist_v1',
   CURRENCY: 'aura_noir_currency_v1',
-  ORDERS: 'aura_noir_orders_v1',
+  ORDERS: CART_STORAGE_KEYS.ORDERS,
   REVIEWS: 'aura_noir_reviews_v1',
   NEWSLETTER: 'aura_noir_newsletter_v1',
 };
@@ -75,42 +84,7 @@ const INITIAL_ORDERS: OrderRecord[] = [
 function loadSavedBag(): BagItem[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.BAG);
-    if (!raw) return INITIAL_BAG;
-    const parsed = JSON.parse(raw) as Array<{
-      key: string;
-      type: 'fragrance' | 'discovery-trio';
-      fragranceId?: string;
-      sizeMl?: 50 | 100;
-      engraving?: string;
-      discoverySelection?: string[];
-      unitPriceUsd: number;
-      quantity: number;
-    }>;
-    if (!Array.isArray(parsed)) return INITIAL_BAG;
-    return parsed
-      .map((entry): BagItem | null => {
-        if (entry.type === 'discovery-trio') {
-          return {
-            key: entry.key,
-            type: 'discovery-trio',
-            discoverySelection: entry.discoverySelection ?? [],
-            unitPriceUsd: entry.unitPriceUsd,
-            quantity: Math.max(1, entry.quantity),
-          };
-        }
-        const frag = FRAGRANCES.find((f) => f.id === entry.fragranceId);
-        if (!frag) return null;
-        return {
-          key: entry.key,
-          type: 'fragrance',
-          fragrance: frag,
-          sizeMl: entry.sizeMl === 100 ? 100 : 50,
-          engraving: entry.engraving,
-          unitPriceUsd: entry.sizeMl === 100 ? frag.price100Usd : frag.price50Usd,
-          quantity: Math.max(1, entry.quantity),
-        };
-      })
-      .filter((item): item is BagItem => item !== null);
+    return deserializeBagItems(raw, INITIAL_BAG, FRAGRANCES);
   } catch {
     return INITIAL_BAG;
   }
@@ -193,19 +167,28 @@ export default function App() {
   // Persistent Commerce State
   const [wishlistIds, setWishlistIds] = useState<string[]>(loadSavedWishlist);
   const [bagItems, setBagItems] = useState<BagItem[]>(loadSavedBag);
+  const bagItemsRef = useRef<BagItem[]>(bagItems);
+  bagItemsRef.current = bagItems;
   const [orders, setOrders] = useState<OrderRecord[]>(loadSavedOrders);
   const [reviews, setReviews] = useState<ClientReview[]>(loadSavedReviews);
   const [subscribedEmail, setSubscribedEmail] = useState<string | null>(loadSavedNewsletter);
 
   // Overlays & Notifications
   const [activeFragrance, setActiveFragrance] = useState<Fragrance | null>(null);
-  const [bagOpen, setBagOpen] = useState(false);
+  const [bagOpen, setBagOpen] = useState<boolean>(() => Boolean(loadPendingCheckout()));
   const [wishlistOpen, setWishlistOpen] = useState(false);
   const [discoveryBuilderOpen, setDiscoveryBuilderOpen] = useState(false);
   const [consultationOpen, setConsultationOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const commitBagUpdate = (updater: (prev: BagItem[]) => BagItem[]) => {
+    const next = updater(bagItemsRef.current);
+    bagItemsRef.current = next;
+    saveBagToStorage(next);
+    setBagItems(next);
+  };
 
   const showToast = (nextToast: ToastState) => {
     setToast(nextToast);
@@ -217,24 +200,22 @@ export default function App() {
     }, 3500);
   };
 
-  // Sync Shopping Bag to localStorage
+  // Sync Shopping Bag to localStorage and keep cross-tab updates consistent
   useEffect(() => {
-    try {
-      const serializable = bagItems.map((item) => ({
-        key: item.key,
-        type: item.type,
-        fragranceId: item.fragrance?.id,
-        sizeMl: item.sizeMl,
-        engraving: item.engraving,
-        discoverySelection: item.discoverySelection,
-        unitPriceUsd: item.unitPriceUsd,
-        quantity: item.quantity,
-      }));
-      window.localStorage.setItem(STORAGE_KEYS.BAG, JSON.stringify(serializable));
-    } catch {
-      // Ignore storage quota errors
-    }
+    saveBagToStorage(bagItems);
   }, [bagItems]);
+
+  useEffect(() => {
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.BAG) {
+        const synced = deserializeBagItems(e.newValue, []);
+        bagItemsRef.current = synced;
+        setBagItems(synced);
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
 
   // Sync Wishlist to localStorage
   useEffect(() => {
@@ -314,8 +295,8 @@ export default function App() {
   }, []);
 
   const filteredFragrances = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return FRAGRANCES.filter((frag) => {
+    const query = searchQuery.trim();
+    const baseFiltered = FRAGRANCES.filter((frag) => {
       if (selectedFamilies.length > 0 && !selectedFamilies.includes(frag.family)) {
         return false;
       }
@@ -337,23 +318,17 @@ export default function App() {
       if (frag.price50Usd > maxPriceUsd) {
         return false;
       }
-      if (query) {
-        const haystack = [
-          frag.name,
-          frag.subtitle,
-          frag.family,
-          frag.concentration,
-          ...frag.accords,
-          ...frag.notes.top,
-          ...frag.notes.heart,
-          ...frag.notes.base,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(query)) return false;
+      if (query && scoreFragranceNameMatch(frag.name, query) === 0) {
+        return false;
       }
       return true;
     });
+
+    if (!query) return baseFiltered;
+
+    return [...baseFiltered].sort(
+      (a, b) => scoreFragranceNameMatch(b.name, query) - scoreFragranceNameMatch(a.name, query)
+    );
   }, [
     searchQuery,
     selectedFamilies,
@@ -411,7 +386,7 @@ export default function App() {
     const unitPriceUsd = sizeMl === 50 ? fragrance.price50Usd : fragrance.price100Usd;
     const key = `${fragrance.id}-${sizeMl}-${engraving ?? 'plain'}`;
 
-    setBagItems((prev) => {
+    commitBagUpdate((prev) => {
       const existing = prev.find((item) => item.key === key);
       if (existing) {
         return prev.map((item) =>
@@ -441,7 +416,7 @@ export default function App() {
 
   const handleAddDiscoverySet = (selectedNames: string[]) => {
     const key = `discovery-${selectedNames.join('-')}`;
-    setBagItems((prev) => {
+    commitBagUpdate((prev) => {
       const existing = prev.find((item) => item.key === key);
       if (existing) {
         return prev.map((item) =>
@@ -466,7 +441,7 @@ export default function App() {
   };
 
   const handleUpdateQuantity = (key: string, delta: number) => {
-    setBagItems((prev) =>
+    commitBagUpdate((prev) =>
       prev
         .map((item) =>
           item.key === key ? { ...item, quantity: item.quantity + delta } : item
@@ -476,12 +451,12 @@ export default function App() {
   };
 
   const handleRemoveItem = (key: string) => {
-    setBagItems((prev) => prev.filter((item) => item.key !== key));
+    commitBagUpdate((prev) => prev.filter((item) => item.key !== key));
     showToast({ message: 'Item removed from your shopping bag' });
   };
 
   const handleSetItemQuantity = (key: string, quantity: number) => {
-    setBagItems((prev) => {
+    commitBagUpdate((prev) => {
       if (quantity <= 0) {
         return prev.filter((item) => item.key !== key);
       }
@@ -490,7 +465,7 @@ export default function App() {
   };
 
   const handleSwitchBagItemSize = (key: string, nextSizeMl: 50 | 100) => {
-    setBagItems((prev) => {
+    commitBagUpdate((prev) => {
       const target = prev.find((item) => item.key === key);
       if (!target || target.type !== 'fragrance' || !target.fragrance || target.sizeMl === nextSizeMl) {
         return prev;
@@ -519,7 +494,7 @@ export default function App() {
   };
 
   const handleClearBag = () => {
-    setBagItems([]);
+    commitBagUpdate(() => []);
     showToast({ message: 'Shopping bag cleared' });
   };
 
@@ -542,11 +517,26 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handlePlaceOrder = (order: OrderRecord) => {
-    setOrders((prev) => [order, ...prev]);
-    setBagItems([]);
+  const handlePlaceOrder = (
+    order: OrderRecord,
+    orderedItems?: OrderedItemSnapshot[]
+  ) => {
+    setOrders((prev) => {
+      const nextOrders = prev.some((o) => o.orderNumber === order.orderNumber)
+        ? prev
+        : [order, ...prev];
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(nextOrders));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return nextOrders;
+    });
+
+    commitBagUpdate((prev) => deductOrderedSnapshot(prev, orderedItems));
+
     showToast({
-      message: `Order #${order.orderNumber} confirmed`,
+      message: `Order #${order.orderNumber} sent — purchased items removed from bag`,
       actionLabel: 'Track Order',
       onAction: () => setAccountOpen(true),
     });
@@ -603,6 +593,16 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleViewSearchResults = () => {
+    setSelectedFamilies([]);
+    setSelectedConcentrations([]);
+    setSelectedCharacters([]);
+    setSelectedSillage(null);
+    setMaxPriceUsd(650);
+    setCurrentRoute('fragrances');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const bagCount = useMemo(() => bagItems.reduce((sum, item) => sum + item.quantity, 0), [bagItems]);
   const bagTotalUsd = useMemo(
     () => bagItems.reduce((sum, item) => sum + item.unitPriceUsd * item.quantity, 0),
@@ -615,6 +615,7 @@ export default function App() {
         currentRoute={currentRoute}
         onNavigate={setCurrentRoute}
         onScrollToCollection={scrollToCollection}
+        onViewSearchResults={handleViewSearchResults}
         onFilterNavSelection={handleFilterNavSelection}
         onOpenDiscoveryBuilder={() => setDiscoveryBuilderOpen(true)}
         searchQuery={searchQuery}

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Heart,
@@ -28,6 +28,14 @@ import {
   formatWhatsAppOrderMessage,
   isWhatsAppBusinessNumberConfigured,
 } from '../config/whatsapp';
+import {
+  OrderedItemSnapshot,
+  PendingWhatsAppOrder,
+  clearPendingCheckout,
+  createOrderSnapshot,
+  loadPendingCheckout,
+  savePendingCheckout,
+} from '../utils/cartOrderLogic';
 
 export interface BagItem {
   key: string;
@@ -270,9 +278,15 @@ export function ShoppingBagDrawer({
   onClose: () => void;
   onUpdateQuantity: (key: string, delta: number) => void;
   onRemoveItem: (key: string) => void;
-  onPlaceOrder: (order: OrderRecord) => void;
+  onPlaceOrder: (
+    order: OrderRecord,
+    orderedItems?: OrderedItemSnapshot[]
+  ) => void;
 }) {
-  const [step, setStep] = useState<'bag' | 'checkout' | 'whatsapp-ready' | 'confirmed'>('bag');
+  const initialPending = loadPendingCheckout();
+  const [step, setStep] = useState<'bag' | 'checkout' | 'whatsapp-ready'>(
+    initialPending ? 'whatsapp-ready' : 'bag'
+  );
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
@@ -284,20 +298,51 @@ export function ShoppingBagDrawer({
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<'fullName' | 'phoneNumber' | 'whatsappNumber' | 'email' | 'address' | 'city', string>>
   >({});
-  const [preparedWhatsApp, setPreparedWhatsApp] = useState<{
-    url: string;
-    message: string;
-    orderNumber: string;
-    customerName: string;
-    city: string;
-    itemsSummary: string;
-    grandTotalUsd: number;
-    isNumberConfigured: boolean;
-  } | null>(null);
+  const [preparedWhatsApp, setPreparedWhatsApp] = useState<PendingWhatsAppOrder | null>(
+    initialPending
+  );
+  const [hasLaunchedWhatsApp, setHasLaunchedWhatsApp] = useState<boolean>(
+    Boolean(initialPending)
+  );
+  const [returnedFromWhatsApp, setReturnedFromWhatsApp] = useState<boolean>(
+    Boolean(initialPending)
+  );
   const [copiedMessage, setCopiedMessage] = useState(false);
-  const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
+  const [recentConfirmedOrder, setRecentConfirmedOrder] = useState<OrderRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmingSent, setConfirmingSent] = useState(false);
+  const confirmedOrderNumbersRef = useRef<Set<string>>(new Set());
   const whatsappLaunchLinkRef = useRef<HTMLAnchorElement>(null);
+
+  // When the user switches to WhatsApp and returns to the site tab, highlight the confirmation prompt
+  useEffect(() => {
+    if (step !== 'whatsapp-ready' || !hasLaunchedWhatsApp) return;
+
+    const markReturned = () => {
+      if (document.visibilityState === 'visible') {
+        setReturnedFromWhatsApp(true);
+      }
+    };
+
+    const handleFocus = () => setReturnedFromWhatsApp(true);
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', markReturned);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', markReturned);
+    };
+  }, [step, hasLaunchedWhatsApp]);
+
+  // Ensure reopening the drawer after closing resets transient UI steps cleanly
+  useEffect(() => {
+    if (!isOpen) {
+      setRecentConfirmedOrder(null);
+      if (!preparedWhatsApp) {
+        setStep('bag');
+      }
+    }
+  }, [isOpen, preparedWhatsApp]);
 
   if (!isOpen) return null;
 
@@ -375,7 +420,7 @@ export function ShoppingBagDrawer({
     const url = buildWhatsAppOrderUrl(message);
     const configured = isWhatsAppBusinessNumberConfigured();
 
-    setPreparedWhatsApp({
+    const pendingOrder: PendingWhatsAppOrder = {
       url,
       message,
       orderNumber: orderNum,
@@ -383,8 +428,17 @@ export function ShoppingBagDrawer({
       city: city.trim(),
       itemsSummary: summary,
       grandTotalUsd: pricing.grandTotalUsd,
+      orderedItems: createOrderSnapshot(items),
       isNumberConfigured: configured,
-    });
+      createdAt: Date.now(),
+    };
+
+    savePendingCheckout(pendingOrder);
+    setPreparedWhatsApp(pendingOrder);
+    setRecentConfirmedOrder(null);
+    setHasLaunchedWhatsApp(true);
+    setReturnedFromWhatsApp(false);
+    setConfirmingSent(false);
     setCopiedMessage(false);
     setStep('whatsapp-ready');
 
@@ -399,8 +453,18 @@ export function ShoppingBagDrawer({
     }, 350);
   };
 
-  const handleMarkSentInWhatsApp = () => {
-    if (!preparedWhatsApp) return;
+  const handleConfirmOrderSent = () => {
+    if (
+      !preparedWhatsApp ||
+      confirmingSent ||
+      confirmedOrderNumbersRef.current.has(preparedWhatsApp.orderNumber)
+    ) {
+      return;
+    }
+
+    setConfirmingSent(true);
+    confirmedOrderNumbersRef.current.add(preparedWhatsApp.orderNumber);
+
     const record: OrderRecord = {
       orderNumber: preparedWhatsApp.orderNumber,
       date: new Date().toLocaleDateString('en-US', {
@@ -411,12 +475,27 @@ export function ShoppingBagDrawer({
       customerName: preparedWhatsApp.customerName,
       city: preparedWhatsApp.city,
       totalUsd: preparedWhatsApp.grandTotalUsd,
-      status: 'Sent via WhatsApp — Awaiting Boutique Confirmation',
+      status: 'Sent via WhatsApp — Confirmed by Client',
       itemsSummary: preparedWhatsApp.itemsSummary,
     };
-    setConfirmedOrder(record);
-    onPlaceOrder(record);
-    setStep('confirmed');
+
+    const orderedSnapshot = preparedWhatsApp.orderedItems;
+    clearPendingCheckout();
+    setPreparedWhatsApp(null);
+    setHasLaunchedWhatsApp(false);
+    setReturnedFromWhatsApp(false);
+    setRecentConfirmedOrder(record);
+    setStep('bag');
+    onPlaceOrder(record, orderedSnapshot);
+    setConfirmingSent(false);
+  };
+
+  const handleKeepBagNotSent = () => {
+    clearPendingCheckout();
+    setPreparedWhatsApp(null);
+    setHasLaunchedWhatsApp(false);
+    setReturnedFromWhatsApp(false);
+    setStep('bag');
   };
 
   const handleCopyMessage = async () => {
@@ -431,11 +510,8 @@ export function ShoppingBagDrawer({
   };
 
   const resetAndClose = () => {
-    if (step === 'confirmed') {
-      setStep('bag');
-      setConfirmedOrder(null);
-      setPreparedWhatsApp(null);
-    } else if (step === 'whatsapp-ready') {
+    setRecentConfirmedOrder(null);
+    if (step === 'checkout') {
       setStep('bag');
     }
     onClose();
@@ -447,6 +523,11 @@ export function ShoppingBagDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Shopping Bag"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          resetAndClose();
+        }
+      }}
     >
       {/* Hidden anchor used to launch official WhatsApp link synchronously on submit without window.open */}
       <a
@@ -466,13 +547,11 @@ export function ShoppingBagDrawer({
         <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-[#26221d] flex items-center justify-between shrink-0">
           <div className="min-w-0">
             <h2 className="font-display text-lg sm:text-xl text-[#f5efe6] truncate">
-              {step === 'bag'
-                ? 'Your Acquisition Bag'
-                : step === 'checkout'
+              {step === 'checkout'
                 ? 'Checkout Information'
                 : step === 'whatsapp-ready'
-                ? 'Send Order via WhatsApp'
-                : 'Order Recorded'}
+                ? 'Confirm WhatsApp Order'
+                : 'Your Acquisition Bag'}
             </h2>
             <p className="text-[10px] uppercase tracking-widest text-[#9e8f76] mt-0.5 truncate">
               18 Place Vendôme · Worldwide Courier
@@ -490,69 +569,87 @@ export function ShoppingBagDrawer({
 
         {/* Drawer Content */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
-          {step === 'confirmed' && confirmedOrder ? (
-            <div className="py-6 space-y-5">
-              <div className="w-12 h-12 rounded-full bg-[#efb75a]/15 text-[#efb75a] flex items-center justify-center">
-                <PackageCheck className="w-6 h-6" />
-              </div>
-              <div className="space-y-1">
-                <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold">
-                  Order #{confirmedOrder.orderNumber} Recorded
-                </p>
-                <h3 className="font-display text-2xl text-[#f5efe6]">
-                  Thank You, {confirmedOrder.customerName}
-                </h3>
-                <p className="text-sm text-[#c9bea9] font-light">
-                  Your WhatsApp order details for {confirmedOrder.city} have been saved in your Client
-                  Vault. Our Paris concierge will confirm your dispatch directly on WhatsApp.
-                </p>
-              </div>
-              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-4 space-y-2 text-xs">
-                <div className="flex justify-between gap-3 text-[#9e8f76]">
-                  <span>Items</span>
-                  <span className="text-[#f5efe6] text-right">{confirmedOrder.itemsSummary}</span>
+          {recentConfirmedOrder && step === 'bag' && (
+            <div
+              role="status"
+              className="bg-[#150f0c] border border-[#efb75a]/60 rounded-lg p-4 space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-[#efb75a]">
+                  <PackageCheck className="w-5 h-5 shrink-0" />
+                  <div>
+                    <p className="text-[10px] uppercase tracking-widest font-semibold">
+                      Order #{recentConfirmedOrder.orderNumber} Confirmed
+                    </p>
+                    <h3 className="font-display text-base text-[#f5efe6]">
+                      Thank You, {recentConfirmedOrder.customerName}
+                    </h3>
+                  </div>
                 </div>
-                <div className="flex justify-between text-[#9e8f76]">
-                  <span>Order Total</span>
-                  <span className="text-[#efb75a] font-semibold tabular-nums">
-                    {formatPrice(confirmedOrder.totalUsd, currency)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[#9e8f76]">
-                  <span>Status</span>
-                  <span className="text-[#f5efe6] text-right">Sent via WhatsApp</span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setRecentConfirmedOrder(null)}
+                  aria-label="Dismiss order confirmation"
+                  className="text-[#9e8f76] hover:text-[#efb75a] p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={resetAndClose}
-                className="w-full bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] py-3 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors"
-              >
-                Return to Collection
-              </button>
-            </div>
-          ) : items.length === 0 ? (
-            <div className="py-16 text-center space-y-3">
-              <ShoppingBag className="w-8 h-8 text-[#9e8f76] mx-auto" />
-              <p className="font-display text-xl text-[#f5efe6]">Your Bag Is Empty</p>
-              <p className="text-xs text-[#9e8f76] max-w-xs mx-auto">
-                Explore the Paris Collection or curate a 3 × 5ml Bespoke Discovery Trio to begin.
+              <p className="text-xs text-[#c9bea9] leading-relaxed">
+                Your purchased items ({recentConfirmedOrder.itemsSummary}) have been removed from
+                your bag and saved in your Client Vault for dispatch to {recentConfirmedOrder.city}.
               </p>
             </div>
-          ) : step === 'whatsapp-ready' && preparedWhatsApp ? (
+          )}
+
+          {step === 'whatsapp-ready' && preparedWhatsApp ? (
             <div className="space-y-4">
-              <div className="bg-[#150f0c] border border-[#efb75a]/45 rounded-lg p-4 space-y-2">
-                <div className="flex items-center gap-2 text-[#efb75a]">
-                  <MessageCircle className="w-4 h-4 shrink-0" />
-                  <p className="text-xs font-semibold uppercase tracking-wider">
-                    Review &amp; Send in WhatsApp
-                  </p>
+              {/* Required Return-from-WhatsApp Confirmation Prompt */}
+              <div
+                className={`rounded-lg p-4 space-y-3 border transition-colors ${
+                  returnedFromWhatsApp
+                    ? 'bg-[#1a130d] border-[#efb75a]'
+                    : 'bg-[#150f0c] border-[#efb75a]/55'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <MessageCircle className="w-5 h-5 text-[#efb75a] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold">
+                      Order #{preparedWhatsApp.orderNumber} · WhatsApp Verification
+                    </p>
+                    <h3 className="font-display text-lg text-[#f5efe6] leading-snug">
+                      Have you successfully sent your order on WhatsApp?
+                    </h3>
+                    <p className="text-xs text-[#c9bea9] leading-relaxed">
+                      Because WhatsApp does not report automatically when Send is pressed, please
+                      confirm below after sending your message in WhatsApp.
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-[#c9bea9] leading-relaxed">
-                  Your complete order message is prepared. Please open WhatsApp, review your order
-                  details, and tap <strong className="text-[#f5efe6]">Send</strong>. Your shopping
-                  bag remains saved if you return.
-                </p>
+
+                <div className="grid grid-cols-1 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={confirmingSent}
+                    onClick={handleConfirmOrderSent}
+                    className="w-full py-3 px-4 rounded-md bg-[#efb75a] hover:bg-[#f2bc61] text-[#150f08] disabled:opacity-50 text-xs font-semibold uppercase tracking-widest transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+                  >
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>
+                      {confirmingSent ? 'Updating Bag...' : 'YES, ORDER SENT'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={confirmingSent}
+                    onClick={handleKeepBagNotSent}
+                    className="w-full py-3 px-4 rounded-md bg-[#080704] border border-[#2d251b] hover:border-[#efb75a] text-[#f5efe6] hover:text-[#efb75a] text-xs font-semibold uppercase tracking-widest transition-colors min-h-[44px]"
+                  >
+                    NO, KEEP MY BAG
+                  </button>
+                </div>
               </div>
 
               {!preparedWhatsApp.isNumberConfigured && (
@@ -572,6 +669,19 @@ export function ShoppingBagDrawer({
                 </div>
               )}
 
+              {/* Primary WhatsApp Link Action (in case user needs to open/reopen WhatsApp) */}
+              <a
+                href={preparedWhatsApp.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setHasLaunchedWhatsApp(true)}
+                className="w-full bg-[#1e1813] border border-[#efb75a]/50 hover:border-[#efb75a] text-[#efb75a] py-3 px-4 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>Open WhatsApp &amp; Send Order</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+
               {/* Customer & Total Summary */}
               <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3.5 space-y-2 text-xs">
                 <div className="flex justify-between gap-2">
@@ -581,7 +691,9 @@ export function ShoppingBagDrawer({
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#9e8f76]">Items ({items.reduce((s, i) => s + i.quantity, 0)})</span>
+                  <span className="text-[#9e8f76]">
+                    Ordered Items ({preparedWhatsApp.orderedItems.reduce((s, i) => s + i.quantity, 0)})
+                  </span>
                   <span className="text-[#f5efe6] text-right truncate max-w-[220px]">
                     {preparedWhatsApp.itemsSummary}
                   </span>
@@ -618,47 +730,55 @@ export function ShoppingBagDrawer({
                     )}
                   </button>
                 </div>
-                <pre className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3 text-[11px] text-[#c9bea9] font-sans whitespace-pre-wrap break-words max-h-56 overflow-y-auto leading-relaxed">
+                <pre className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3 text-[11px] text-[#c9bea9] font-sans whitespace-pre-wrap break-words max-h-48 overflow-y-auto leading-relaxed">
                   {preparedWhatsApp.message}
                 </pre>
               </div>
 
-              {/* Primary WhatsApp Link Action */}
-              <a
-                href={preparedWhatsApp.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] py-3.5 px-4 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors flex items-center justify-center gap-2 min-h-[44px]"
-              >
-                <MessageCircle className="w-4 h-4 shrink-0" />
-                <span>Open WhatsApp &amp; Send Order</span>
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              </a>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStep('checkout')}
-                  className="flex-1 min-w-[120px] py-2.5 px-3 bg-[#150f0c] border border-[#2d251b] text-[#c9bea9] hover:text-[#efb75a] text-[11px] font-semibold uppercase tracking-wider rounded-md transition-colors"
-                >
-                  Edit Details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStep('bag')}
-                  className="flex-1 min-w-[120px] py-2.5 px-3 bg-[#150f0c] border border-[#2d251b] text-[#c9bea9] hover:text-[#efb75a] text-[11px] font-semibold uppercase tracking-wider rounded-md transition-colors"
-                >
-                  Back to Bag
-                </button>
-              </div>
-
               <button
                 type="button"
-                onClick={handleMarkSentInWhatsApp}
-                className="w-full py-2.5 px-3 rounded-md border border-[#26221d] hover:border-[#efb75a]/60 text-[11px] text-[#9e8f76] hover:text-[#efb75a] transition-colors"
+                onClick={() => {
+                  clearPendingCheckout();
+                  setPreparedWhatsApp(null);
+                  setHasLaunchedWhatsApp(false);
+                  setReturnedFromWhatsApp(false);
+                  setStep('checkout');
+                }}
+                className="w-full py-2.5 px-3 bg-[#150f0c] border border-[#2d251b] text-[#c9bea9] hover:text-[#efb75a] text-[11px] font-semibold uppercase tracking-wider rounded-md transition-colors"
               >
-                I Have Already Sent the WhatsApp Message (Clear Bag &amp; Save Record)
+                Edit Checkout Details
               </button>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="py-10 space-y-6">
+              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-[#9e8f76]">
+                  <span>
+                    Add{' '}
+                    <span className="text-[#efb75a] font-semibold tabular-nums">
+                      {formatPrice(200, currency)}
+                    </span>{' '}
+                    for a Complimentary Discovery Trio
+                  </span>
+                  <span className="tabular-nums text-[#f5efe6]">
+                    {formatPrice(0, currency)}
+                  </span>
+                </div>
+                <div className="w-full h-1 bg-[#26221d] rounded overflow-hidden">
+                  <div className="h-full bg-[#efb75a] transition-all duration-300" style={{ width: '0%' }} />
+                </div>
+              </div>
+
+              <div className="py-8 text-center space-y-3">
+                <ShoppingBag className="w-8 h-8 text-[#9e8f76] mx-auto" />
+                <p className="font-display text-xl text-[#f5efe6]">Your Bag Is Empty</p>
+                <p className="text-xs text-[#9e8f76] max-w-xs mx-auto">
+                  Explore the Paris Collection or curate a 3 × 5ml Bespoke Discovery Trio to begin.
+                </p>
+                <p className="text-xs font-semibold text-[#efb75a] tabular-nums pt-1">
+                  Subtotal: {formatPrice(0, currency)}
+                </p>
+              </div>
             </div>
           ) : step === 'checkout' ? (
             <form
@@ -1069,7 +1189,11 @@ export function ShoppingBagDrawer({
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => setStep('bag')}
+                  onClick={() => {
+                    clearPendingCheckout();
+                    setPreparedWhatsApp(null);
+                    setStep('bag');
+                  }}
                   className="px-4 py-3 bg-[#150f0c] border border-[#2d251b] text-[#c9bea9] hover:text-[#efb75a] text-xs font-semibold uppercase tracking-widest rounded-md transition-colors min-h-[44px]"
                 >
                   Back
