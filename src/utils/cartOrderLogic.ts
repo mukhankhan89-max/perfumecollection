@@ -2,9 +2,13 @@ import { FRAGRANCES, Fragrance } from '../data/fragrances';
 import type { BagItem } from '../components/ModalsAndDrawers';
 
 export const CART_STORAGE_KEYS = {
-  BAG: 'aura_noir_bag_v1',
-  ORDERS: 'aura_noir_orders_v1',
-  PENDING_CHECKOUT: 'aura_noir_pending_checkout_v1',
+  GUEST_BAG: 'aura_noir_guest_bag_v1',
+  PENDING_CHECKOUT_PREFIX: 'aura_noir_pending_checkout_v2_',
+  LEGACY_BAG: 'aura_noir_bag_v1',
+  LEGACY_ORDERS: 'aura_noir_orders_v1',
+  LEGACY_PENDING_CHECKOUT: 'aura_noir_pending_checkout_v1',
+  LEGACY_CLIENT_NAME: 'aura_noir_client_name',
+  LEGACY_CLIENT_EMAIL: 'aura_noir_client_email',
 } as const;
 
 export interface OrderedItemSnapshot {
@@ -34,6 +38,21 @@ export interface SerializedBagItem {
   discoverySelection?: string[];
   unitPriceUsd: number;
   quantity: number;
+}
+
+export function clearLegacySharedStorage(storage?: Storage): void {
+  const target =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!target) return;
+  try {
+    target.removeItem(CART_STORAGE_KEYS.LEGACY_BAG);
+    target.removeItem(CART_STORAGE_KEYS.LEGACY_ORDERS);
+    target.removeItem(CART_STORAGE_KEYS.LEGACY_PENDING_CHECKOUT);
+    target.removeItem(CART_STORAGE_KEYS.LEGACY_CLIENT_NAME);
+    target.removeItem(CART_STORAGE_KEYS.LEGACY_CLIENT_EMAIL);
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export function serializeBagItems(items: BagItem[]): SerializedBagItem[] {
@@ -100,7 +119,6 @@ export function createOrderSnapshot(items: BagItem[]): OrderedItemSnapshot[] {
 
 /**
  * Deducts ONLY the items & quantities from a confirmed checkout snapshot.
- * Any items added later or higher quantities than purchased remain intact.
  */
 export function deductOrderedSnapshot(
   currentBag: BagItem[],
@@ -128,23 +146,52 @@ export function deductOrderedSnapshot(
     .filter((item): item is BagItem => item !== null);
 }
 
+export function loadGuestBagFromStorage(storage?: Storage): BagItem[] {
+  const target =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!target) return [];
+  try {
+    return deserializeBagItems(target.getItem(CART_STORAGE_KEYS.GUEST_BAG), []);
+  } catch {
+    return [];
+  }
+}
+
 export function saveBagToStorage(items: BagItem[], storage?: Storage): void {
   const target =
     storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!target) return;
   try {
-    target.setItem(CART_STORAGE_KEYS.BAG, JSON.stringify(serializeBagItems(items)));
+    target.setItem(CART_STORAGE_KEYS.GUEST_BAG, JSON.stringify(serializeBagItems(items)));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function loadPendingCheckout(storage?: Storage): PendingWhatsAppOrder | null {
+export function clearGuestBagFromStorage(storage?: Storage): void {
+  const target =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!target) return;
+  try {
+    target.removeItem(CART_STORAGE_KEYS.GUEST_BAG);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getPendingCheckoutKey(scope = 'guest'): string {
+  return `${CART_STORAGE_KEYS.PENDING_CHECKOUT_PREFIX}${scope}`;
+}
+
+export function loadPendingCheckout(
+  scope = 'guest',
+  storage?: Storage
+): PendingWhatsAppOrder | null {
   const target =
     storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!target) return null;
   try {
-    const raw = target.getItem(CART_STORAGE_KEYS.PENDING_CHECKOUT);
+    const raw = target.getItem(getPendingCheckoutKey(scope));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PendingWhatsAppOrder;
     if (
@@ -163,24 +210,25 @@ export function loadPendingCheckout(storage?: Storage): PendingWhatsAppOrder | n
 
 export function savePendingCheckout(
   pending: PendingWhatsAppOrder,
+  scope = 'guest',
   storage?: Storage
 ): void {
   const target =
     storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!target) return;
   try {
-    target.setItem(CART_STORAGE_KEYS.PENDING_CHECKOUT, JSON.stringify(pending));
+    target.setItem(getPendingCheckoutKey(scope), JSON.stringify(pending));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function clearPendingCheckout(storage?: Storage): void {
+export function clearPendingCheckout(scope = 'guest', storage?: Storage): void {
   const target =
     storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!target) return;
   try {
-    target.removeItem(CART_STORAGE_KEYS.PENDING_CHECKOUT);
+    target.removeItem(getPendingCheckoutKey(scope));
   } catch {
     // Ignore storage quota errors
   }

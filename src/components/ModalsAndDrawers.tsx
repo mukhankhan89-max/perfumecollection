@@ -36,6 +36,12 @@ import {
   loadPendingCheckout,
   savePendingCheckout,
 } from '../utils/cartOrderLogic';
+import {
+  type AuthUser,
+  ApiError,
+  apiLogin,
+  apiRegister,
+} from '../utils/apiClient';
 
 export interface BagItem {
   key: string;
@@ -267,6 +273,8 @@ export function ShoppingBagDrawer({
   isOpen,
   items,
   currency,
+  authUser = null,
+  onOpenAccount,
   onClose,
   onUpdateQuantity,
   onRemoveItem,
@@ -275,6 +283,8 @@ export function ShoppingBagDrawer({
   isOpen: boolean;
   items: BagItem[];
   currency: Currency;
+  authUser?: AuthUser | null;
+  onOpenAccount?: () => void;
   onClose: () => void;
   onUpdateQuantity: (key: string, delta: number) => void;
   onRemoveItem: (key: string) => void;
@@ -283,7 +293,8 @@ export function ShoppingBagDrawer({
     orderedItems?: OrderedItemSnapshot[]
   ) => void;
 }) {
-  const initialPending = loadPendingCheckout();
+  const pendingScope = authUser?.id ?? 'guest';
+  const initialPending = loadPendingCheckout(pendingScope);
   const [step, setStep] = useState<'bag' | 'checkout' | 'whatsapp-ready'>(
     initialPending ? 'whatsapp-ready' : 'bag'
   );
@@ -313,6 +324,15 @@ export function ShoppingBagDrawer({
   const [confirmingSent, setConfirmingSent] = useState(false);
   const confirmedOrderNumbersRef = useRef<Set<string>>(new Set());
   const whatsappLaunchLinkRef = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    const scopedPending = loadPendingCheckout(pendingScope);
+    setPreparedWhatsApp(scopedPending);
+    setHasLaunchedWhatsApp(Boolean(scopedPending));
+    setReturnedFromWhatsApp(Boolean(scopedPending));
+    setRecentConfirmedOrder(null);
+    setStep(scopedPending ? 'whatsapp-ready' : 'bag');
+  }, [pendingScope]);
 
   // When the user switches to WhatsApp and returns to the site tab, highlight the confirmation prompt
   useEffect(() => {
@@ -433,7 +453,7 @@ export function ShoppingBagDrawer({
       createdAt: Date.now(),
     };
 
-    savePendingCheckout(pendingOrder);
+    savePendingCheckout(pendingOrder, pendingScope);
     setPreparedWhatsApp(pendingOrder);
     setRecentConfirmedOrder(null);
     setHasLaunchedWhatsApp(true);
@@ -480,7 +500,7 @@ export function ShoppingBagDrawer({
     };
 
     const orderedSnapshot = preparedWhatsApp.orderedItems;
-    clearPendingCheckout();
+    clearPendingCheckout(pendingScope);
     setPreparedWhatsApp(null);
     setHasLaunchedWhatsApp(false);
     setReturnedFromWhatsApp(false);
@@ -491,7 +511,7 @@ export function ShoppingBagDrawer({
   };
 
   const handleKeepBagNotSent = () => {
-    clearPendingCheckout();
+    clearPendingCheckout(pendingScope);
     setPreparedWhatsApp(null);
     setHasLaunchedWhatsApp(false);
     setReturnedFromWhatsApp(false);
@@ -565,6 +585,48 @@ export function ShoppingBagDrawer({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Private Bag Account Status Bar */}
+        <div className="px-4 sm:px-6 py-2.5 bg-[#150f0c] border-b border-[#26221d] flex items-center justify-between gap-2 text-[11px] shrink-0">
+          {authUser ? (
+            <>
+              <span className="text-[#c9bea9] truncate">
+                Private Bag ·{' '}
+                <span className="text-[#efb75a] font-medium">{authUser.name}</span>
+              </span>
+              {onOpenAccount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAccount();
+                  }}
+                  className="text-[10px] uppercase tracking-wider text-[#efb75a] hover:text-[#f2bc61] font-semibold whitespace-nowrap shrink-0"
+                >
+                  Account
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="text-[#9e8f76] truncate">
+                Guest Bag · Sign in for private sync
+              </span>
+              {onOpenAccount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAccount();
+                  }}
+                  className="text-[10px] uppercase tracking-wider text-[#efb75a] hover:text-[#f2bc61] font-semibold whitespace-nowrap shrink-0"
+                >
+                  Sign In / Register
+                </button>
+              )}
+            </>
+          )}
         </div>
 
         {/* Drawer Content */}
@@ -738,7 +800,7 @@ export function ShoppingBagDrawer({
               <button
                 type="button"
                 onClick={() => {
-                  clearPendingCheckout();
+                  clearPendingCheckout(pendingScope);
                   setPreparedWhatsApp(null);
                   setHasLaunchedWhatsApp(false);
                   setReturnedFromWhatsApp(false);
@@ -1190,7 +1252,7 @@ export function ShoppingBagDrawer({
                   type="button"
                   disabled={submitting}
                   onClick={() => {
-                    clearPendingCheckout();
+                    clearPendingCheckout(pendingScope);
                     setPreparedWhatsApp(null);
                     setStep('bag');
                   }}
@@ -1617,61 +1679,85 @@ export function ClientVaultModal({
   isOpen,
   orders,
   currency,
+  authUser = null,
+  onAuthSuccess,
+  onLogout,
   onClose,
 }: {
   isOpen: boolean;
   orders: OrderRecord[];
   currency: Currency;
+  authUser?: AuthUser | null;
+  onAuthSuccess: (user: AuthUser, token: string) => Promise<void> | void;
+  onLogout: () => Promise<void> | void;
   onClose: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<'vault' | 'auth'>('vault');
-  const [clientName, setClientName] = useState(() => {
-    try {
-      return window.localStorage.getItem('aura_noir_client_name') ?? '';
-    } catch {
-      return '';
-    }
-  });
-  const [clientEmail, setClientEmail] = useState(() => {
-    try {
-      return window.localStorage.getItem('aura_noir_client_email') ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const [activeTab, setActiveTab] = useState<'auth' | 'vault'>('auth');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPassword, setFormPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [submittingAuth, setSubmittingAuth] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setAuthError('');
+      setActiveTab('auth');
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const isSignedIn = Boolean(clientEmail);
+  const isSignedIn = Boolean(authUser);
 
-  const handleAuthSubmit = (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formEmail.trim() || !formPassword.trim()) return;
-    const resolvedName = formName.trim() || formEmail.split('@')[0];
-    setClientName(resolvedName);
-    setClientEmail(formEmail.trim());
-    try {
-      window.localStorage.setItem('aura_noir_client_name', resolvedName);
-      window.localStorage.setItem('aura_noir_client_email', formEmail.trim());
-    } catch {
-      // Ignore storage quota errors
+    if (submittingAuth) return;
+    setAuthError('');
+
+    const trimmedEmail = formEmail.trim().toLowerCase();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setAuthError('Please enter a valid email address.');
+      return;
     }
-    setFormName('');
-    setFormEmail('');
-    setFormPassword('');
+    if (formPassword.length < 6) {
+      setAuthError('Passcode must be at least 6 characters.');
+      return;
+    }
+
+    setSubmittingAuth(true);
+    try {
+      const result =
+        authMode === 'register'
+          ? await apiRegister(formName.trim(), trimmedEmail, formPassword)
+          : await apiLogin(trimmedEmail, formPassword);
+
+      await onAuthSuccess(result.user, result.token);
+      setFormName('');
+      setFormEmail('');
+      setFormPassword('');
+      setActiveTab('auth');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setAuthError(err.message);
+      } else {
+        setAuthError('Unable to reach authentication server. Please try again.');
+      }
+    } finally {
+      setSubmittingAuth(false);
+    }
   };
 
-  const handleSignOut = () => {
-    setClientName('');
-    setClientEmail('');
+  const handleSignOut = async () => {
+    if (submittingAuth) return;
+    setSubmittingAuth(true);
+    setAuthError('');
     try {
-      window.localStorage.removeItem('aura_noir_client_name');
-      window.localStorage.removeItem('aura_noir_client_email');
-    } catch {
-      // Ignore storage quota errors
+      await onLogout();
+      setActiveTab('auth');
+    } finally {
+      setSubmittingAuth(false);
     }
   };
 
@@ -1704,17 +1790,6 @@ export function ClientVaultModal({
         <div className="flex items-center gap-2 border-b border-[#26221d] pb-3">
           <button
             type="button"
-            onClick={() => setActiveTab('vault')}
-            className={`px-4 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
-              activeTab === 'vault'
-                ? 'bg-[#efb75a] text-[#150f08]'
-                : 'bg-[#150f0c] border border-[#26221d] text-[#c9bea9] hover:text-[#efb75a]'
-            }`}
-          >
-            Orders ({orders.length})
-          </button>
-          <button
-            type="button"
             onClick={() => setActiveTab('auth')}
             className={`px-4 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
               activeTab === 'auth'
@@ -1724,62 +1799,143 @@ export function ClientVaultModal({
           >
             {isSignedIn ? 'Client Profile' : 'Login / Register'}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('vault')}
+            className={`px-4 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
+              activeTab === 'vault'
+                ? 'bg-[#efb75a] text-[#150f08]'
+                : 'bg-[#150f0c] border border-[#26221d] text-[#c9bea9] hover:text-[#efb75a]'
+            }`}
+          >
+            Orders ({orders.length})
+          </button>
         </div>
 
         {activeTab === 'vault' ? (
           <div className="space-y-3 max-h-80 overflow-y-auto">
-            {orders.map((ord) => (
-              <div
-                key={ord.orderNumber}
-                className="bg-[#150f0c] border border-[#26221d] rounded-lg p-4 space-y-2 text-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#efb75a] tabular-nums">
-                    Order #{ord.orderNumber}
-                  </span>
-                  <span className="text-[#9e8f76]">{ord.date}</span>
-                </div>
-                <p className="text-[#f5efe6]">{ord.itemsSummary}</p>
-                <div className="flex items-center justify-between pt-1 border-t border-[#26221d]">
-                  <span className="text-[#c9bea9]">{ord.status}</span>
-                  <span className="font-semibold text-[#efb75a] tabular-nums">
-                    {formatPrice(ord.totalUsd, currency)}
-                  </span>
-                </div>
+            {!isSignedIn ? (
+              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-6 text-center space-y-3">
+                <p className="text-xs text-[#c9bea9] leading-relaxed">
+                  Sign in to view your private order archive and protect your personal shopping bag.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('auth')}
+                  className="bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] px-4 py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors"
+                >
+                  Sign In / Register
+                </button>
               </div>
-            ))}
+            ) : orders.length === 0 ? (
+              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-6 text-center">
+                <p className="text-xs text-[#9e8f76]">
+                  No orders recorded in {authUser?.name}&apos;s private dossier yet.
+                </p>
+              </div>
+            ) : (
+              orders.map((ord) => (
+                <div
+                  key={ord.orderNumber}
+                  className="bg-[#150f0c] border border-[#26221d] rounded-lg p-4 space-y-2 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#efb75a] tabular-nums">
+                      Order #{ord.orderNumber}
+                    </span>
+                    <span className="text-[#9e8f76]">{ord.date}</span>
+                  </div>
+                  <p className="text-[#f5efe6]">{ord.itemsSummary}</p>
+                  <div className="flex items-center justify-between pt-1 border-t border-[#26221d]">
+                    <span className="text-[#c9bea9]">{ord.status}</span>
+                    <span className="font-semibold text-[#efb75a] tabular-nums">
+                      {formatPrice(ord.totalUsd, currency)}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
-        ) : isSignedIn ? (
+        ) : isSignedIn && authUser ? (
           <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-5 space-y-4">
-            <div>
+            <div className="space-y-1">
               <p className="text-[10px] uppercase tracking-widest text-[#efb75a]">
-                Signed In Collector
+                Authenticated Private Collector
               </p>
-              <p className="font-display text-xl text-[#f5efe6] mt-1">{clientName}</p>
-              <p className="text-xs text-[#9e8f76]">{clientEmail}</p>
+              <p className="font-display text-xl text-[#f5efe6] mt-1">{authUser.name}</p>
+              <p className="text-xs text-[#9e8f76]">{authUser.email}</p>
+              <p className="text-[11px] text-[#c9bea9] pt-1">
+                Your shopping bag and order archive are privately secured to this account.
+              </p>
             </div>
             <button
               type="button"
+              disabled={submittingAuth}
               onClick={handleSignOut}
-              className="border border-[#2d251b] hover:border-[#efb75a] text-[#c9bea9] hover:text-[#efb75a] px-4 py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors"
+              className="border border-[#2d251b] hover:border-[#efb75a] text-[#c9bea9] hover:text-[#efb75a] disabled:opacity-50 px-4 py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors"
             >
-              Sign Out
+              {submittingAuth ? 'Signing Out...' : 'Sign Out'}
             </button>
           </div>
         ) : (
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                Full Name (New Collectors)
-              </label>
-              <input
-                type="text"
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder="Camille Laurent"
-                className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
-              />
+            <div className="grid grid-cols-2 gap-2 bg-[#150f0c] p-1 rounded-lg border border-[#26221d]">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setAuthError('');
+                }}
+                className={`py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors ${
+                  authMode === 'login'
+                    ? 'bg-[#efb75a] text-[#150f08]'
+                    : 'text-[#c9bea9] hover:text-[#efb75a]'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setAuthError('');
+                }}
+                className={`py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors ${
+                  authMode === 'register'
+                    ? 'bg-[#efb75a] text-[#150f08]'
+                    : 'text-[#c9bea9] hover:text-[#efb75a]'
+                }`}
+              >
+                Create Account
+              </button>
             </div>
+
+            {authError && (
+              <div
+                role="alert"
+                className="bg-[#2a1210] border border-[#f02c24]/50 rounded-md px-3.5 py-2.5 text-xs text-[#ffb4ab] flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            {authMode === 'register' && (
+              <div className="space-y-1.5">
+                <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  placeholder="Camille Laurent"
+                  className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
+                />
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
                 Email Address
@@ -1793,24 +1949,34 @@ export function ClientVaultModal({
                 className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
               />
             </div>
+
             <div className="space-y-1.5">
               <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                Passcode
+                Passcode (Min 6 Characters)
               </label>
               <input
                 type="password"
                 required
+                minLength={6}
                 value={formPassword}
                 onChange={(e) => setFormPassword(e.target.value)}
                 placeholder="Enter vault passcode"
                 className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
               />
             </div>
+
             <button
               type="submit"
-              className="w-full bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] py-3 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors"
+              disabled={submittingAuth}
+              className="w-full bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] disabled:opacity-60 py-3 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors"
             >
-              Sign In / Create Vault Account
+              {submittingAuth
+                ? authMode === 'register'
+                  ? 'Creating Private Account...'
+                  : 'Signing In...'
+                : authMode === 'register'
+                ? 'Create Private Account'
+                : 'Sign In to My Bag'}
             </button>
           </form>
         )}

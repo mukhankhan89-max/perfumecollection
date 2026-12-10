@@ -25,6 +25,8 @@ import {
 import { AuraNoirEmblem, FragranceVisual } from './AuraVisuals';
 import { searchFragrancesByName } from '../utils/fragranceSearch';
 
+import type { AuthUser } from '../utils/apiClient';
+
 export interface NavFilterSelection {
   family?: OlfactoryFamily;
   concentration?: ConcentrationType;
@@ -49,6 +51,7 @@ interface HeaderProps {
   bagTotalUsd: number;
   onOpenBag: () => void;
   onOpenAccount: () => void;
+  authUser?: AuthUser | null;
   onSelectFragrance: (fragrance: Fragrance) => void;
 }
 
@@ -110,6 +113,7 @@ export function Header({
   bagCount,
   onOpenBag,
   onOpenAccount,
+  authUser = null,
   onSelectFragrance,
 }: HeaderProps) {
   const [bannerVisible, setBannerVisible] = useState(true);
@@ -273,7 +277,7 @@ export function Header({
                 className="inline-flex items-center gap-1 sm:gap-1.5 text-[#c9bea9] hover:text-[#efb75a] transition-colors shrink-0 whitespace-nowrap"
               >
                 <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#efb75a] shrink-0" />
-                <span>Login / Register</span>
+                <span>{authUser ? authUser.name : 'Login / Register'}</span>
               </button>
             </div>
           ) : (
@@ -595,6 +599,30 @@ export function Header({
               </div>
             )}
           </div>
+
+          {/* Account / Client Vault Trigger */}
+          <button
+            type="button"
+            onClick={() => {
+              setMenuDrawerOpen(false);
+              setMobileSearchOpen(false);
+              onOpenAccount();
+            }}
+            aria-label={authUser ? `Client Vault (${authUser.name})` : 'Login or Register'}
+            className={`hidden sm:flex relative w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 items-center justify-center transition-colors rounded-lg shrink-0 ${
+              authUser
+                ? 'text-[#efb75a]'
+                : 'text-[#f5efe6] hover:text-[#efb75a]'
+            }`}
+          >
+            <User className="w-[18px] h-[18px]" />
+            {authUser && (
+              <span
+                className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#efb75a] shadow"
+                aria-hidden="true"
+              />
+            )}
+          </button>
 
           {/* Wishlist Trigger */}
           <button
@@ -956,6 +984,18 @@ export function Header({
               }`}
             >
               Contact
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuDrawerOpen(false);
+                onOpenAccount();
+              }}
+              className="w-full text-left px-4 py-3 rounded-lg border bg-[#150f0c] border-[#2d251b] text-[#efb75a] text-xs font-semibold uppercase tracking-wider flex items-center justify-between transition-colors"
+            >
+              <span>{authUser ? `Account · ${authUser.name}` : 'Login / Register'}</span>
+              <User className="w-4 h-4" />
             </button>
           </nav>
         </div>

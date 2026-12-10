@@ -63,55 +63,42 @@ const ConciergeChatbot = lazy(() =>
 import {
   CART_STORAGE_KEYS,
   OrderedItemSnapshot,
+  clearGuestBagFromStorage,
+  clearLegacySharedStorage,
+  clearPendingCheckout,
   deductOrderedSnapshot,
   deserializeBagItems,
+  loadGuestBagFromStorage,
   loadPendingCheckout,
   saveBagToStorage,
+  serializeBagItems,
 } from './utils/cartOrderLogic';
+import {
+  ApiError,
+  type AuthUser,
+  apiAddCartItem,
+  apiClearCart,
+  apiGetCart,
+  apiGetOrders,
+  apiGetSession,
+  apiLogout,
+  apiMergeGuestCart,
+  apiPlaceOrder,
+  apiRemoveCartItem,
+  apiSwitchCartItemSize,
+  apiUpdateCartItemQuantity,
+  setInMemoryAuthToken,
+} from './utils/apiClient';
 import { scoreFragranceNameMatch } from './utils/fragranceSearch';
 
 const STORAGE_KEYS = {
-  BAG: CART_STORAGE_KEYS.BAG,
   WISHLIST: 'aura_noir_wishlist_v1',
   CURRENCY: 'aura_noir_currency_v1',
-  ORDERS: CART_STORAGE_KEYS.ORDERS,
   REVIEWS: 'aura_noir_reviews_v1',
   NEWSLETTER: 'aura_noir_newsletter_v1',
 };
 
-const INITIAL_BAG: BagItem[] = [
-  {
-    key: 'cuir-mineral-50-plain',
-    type: 'fragrance',
-    fragrance: FRAGRANCES.find((f) => f.id === 'cuir-mineral'),
-    sizeMl: 50,
-    unitPriceUsd: 260,
-    quantity: 1,
-  },
-];
-
 const DEFAULT_WISHLIST = ['oud-celeste', 'aurum-oudh'];
-
-const INITIAL_ORDERS: OrderRecord[] = [
-  {
-    orderNumber: 'AN-7412',
-    date: 'Nov 14, 2026',
-    customerName: 'Camille Laurent',
-    city: 'Paris',
-    totalUsd: 340,
-    status: 'Delivered — Signed at Concierge',
-    itemsSummary: 'Oud Céleste 50 ML (×1)',
-  },
-];
-
-function loadSavedBag(): BagItem[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.BAG);
-    return deserializeBagItems(raw, INITIAL_BAG, FRAGRANCES);
-  } catch {
-    return INITIAL_BAG;
-  }
-}
 
 function loadSavedWishlist(): string[] {
   try {
@@ -135,17 +122,6 @@ function loadSavedCurrency(): Currency {
     return raw === 'EUR' ? 'EUR' : 'USD';
   } catch {
     return 'USD';
-  }
-}
-
-function loadSavedOrders(): OrderRecord[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.ORDERS);
-    if (!raw) return INITIAL_ORDERS;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_ORDERS;
-  } catch {
-    return INITIAL_ORDERS;
   }
 }
 
@@ -187,18 +163,22 @@ export default function App() {
   const [maxPriceUsd, setMaxPriceUsd] = useState<number>(650);
   const [sortBy, setSortBy] = useState<SortOption>('curated');
 
-  // Persistent Commerce State
+  // Authenticated Collector & Isolated Commerce State
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const authUserRef = useRef<AuthUser | null>(null);
+  authUserRef.current = authUser;
+
   const [wishlistIds, setWishlistIds] = useState<string[]>(loadSavedWishlist);
-  const [bagItems, setBagItems] = useState<BagItem[]>(loadSavedBag);
+  const [bagItems, setBagItems] = useState<BagItem[]>([]);
   const bagItemsRef = useRef<BagItem[]>(bagItems);
   bagItemsRef.current = bagItems;
-  const [orders, setOrders] = useState<OrderRecord[]>(loadSavedOrders);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [reviews, setReviews] = useState<ClientReview[]>(loadSavedReviews);
   const [subscribedEmail, setSubscribedEmail] = useState<string | null>(loadSavedNewsletter);
 
   // Overlays & Notifications
   const [activeFragrance, setActiveFragrance] = useState<Fragrance | null>(null);
-  const [bagOpen, setBagOpen] = useState<boolean>(() => Boolean(loadPendingCheckout()));
+  const [bagOpen, setBagOpen] = useState<boolean>(false);
   const [wishlistOpen, setWishlistOpen] = useState(false);
   const [discoveryBuilderOpen, setDiscoveryBuilderOpen] = useState(false);
   const [consultationOpen, setConsultationOpen] = useState(false);
@@ -220,13 +200,6 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const commitBagUpdate = useCallback((updater: (prev: BagItem[]) => BagItem[]) => {
-    const next = updater(bagItemsRef.current);
-    bagItemsRef.current = next;
-    saveBagToStorage(next);
-    setBagItems(next);
-  }, []);
-
   const showToast = useCallback((nextToast: ToastState) => {
     setToast(nextToast);
     if (toastTimerRef.current) {
@@ -237,14 +210,96 @@ export default function App() {
     }, 3500);
   }, []);
 
-  // Sync Shopping Bag to localStorage and keep cross-tab updates consistent
-  useEffect(() => {
-    saveBagToStorage(bagItems);
-  }, [bagItems]);
+  const resetClientSessionState = useCallback(() => {
+    setInMemoryAuthToken(null);
+    authUserRef.current = null;
+    setAuthUser(null);
+    bagItemsRef.current = [];
+    setBagItems([]);
+    setOrders([]);
+  }, []);
 
+  const commitGuestBagUpdate = useCallback((updater: (prev: BagItem[]) => BagItem[]) => {
+    const next = updater(bagItemsRef.current);
+    bagItemsRef.current = next;
+    saveBagToStorage(next);
+    setBagItems(next);
+  }, []);
+
+  const applyServerCartItems = useCallback((serverItems: BagItem[]) => {
+    bagItemsRef.current = serverItems;
+    setBagItems(serverItems);
+  }, []);
+
+  const handleServerError = useCallback(
+    (err: unknown, fallbackMessage: string) => {
+      if (err instanceof ApiError && err.status === 401) {
+        resetClientSessionState();
+        setAccountOpen(true);
+        showToast({ message: 'Your session expired. Please sign in again.' });
+        return;
+      }
+      const message = err instanceof Error && err.message ? err.message : fallbackMessage;
+      showToast({ message });
+    },
+    [resetClientSessionState, showToast]
+  );
+
+  // Bootstrap isolated session (authenticated user bag/orders OR isolated guest bag)
+  useEffect(() => {
+    let cancelled = false;
+    clearLegacySharedStorage();
+
+    (async () => {
+      try {
+        const session = await apiGetSession();
+        if (cancelled) return;
+
+        if (session.user) {
+          setInMemoryAuthToken(session.token ?? null);
+          authUserRef.current = session.user;
+          setAuthUser(session.user);
+          const [serverItems, serverOrders] = await Promise.all([
+            apiGetCart(),
+            apiGetOrders(),
+          ]);
+          if (cancelled) return;
+          bagItemsRef.current = serverItems;
+          setBagItems(serverItems);
+          setOrders(serverOrders);
+          if (loadPendingCheckout(session.user.id)) {
+            setBagOpen(true);
+          }
+        } else {
+          setInMemoryAuthToken(null);
+          authUserRef.current = null;
+          setAuthUser(null);
+          const guestItems = loadGuestBagFromStorage();
+          bagItemsRef.current = guestItems;
+          setBagItems(guestItems);
+          setOrders([]);
+          if (loadPendingCheckout('guest')) {
+            setBagOpen(true);
+          }
+        }
+      } catch {
+        if (cancelled) return;
+        const guestItems = loadGuestBagFromStorage();
+        bagItemsRef.current = guestItems;
+        setBagItems(guestItems);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Guest cross-tab sync (disabled whenever signed in so guest storage never leaks into user sessions)
   useEffect(() => {
     const handleStorageSync = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.BAG) {
+      if (authUserRef.current) return;
+      if (e.key === CART_STORAGE_KEYS.GUEST_BAG) {
         const synced = deserializeBagItems(e.newValue, []);
         bagItemsRef.current = synced;
         setBagItems(synced);
@@ -253,6 +308,31 @@ export default function App() {
     window.addEventListener('storage', handleStorageSync);
     return () => window.removeEventListener('storage', handleStorageSync);
   }, []);
+
+  // Re-sync authenticated user's private bag when returning to tab
+  useEffect(() => {
+    if (!authUser) return;
+    const syncAuthenticatedCart = async () => {
+      if (document.visibilityState === 'hidden') return;
+      if (!authUserRef.current) return;
+      try {
+        const serverItems = await apiGetCart();
+        if (authUserRef.current?.id === authUser.id) {
+          applyServerCartItems(serverItems);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          resetClientSessionState();
+        }
+      }
+    };
+    window.addEventListener('focus', syncAuthenticatedCart);
+    document.addEventListener('visibilitychange', syncAuthenticatedCart);
+    return () => {
+      window.removeEventListener('focus', syncAuthenticatedCart);
+      document.removeEventListener('visibilitychange', syncAuthenticatedCart);
+    };
+  }, [authUser, applyServerCartItems, resetClientSessionState]);
 
   // Sync Wishlist to localStorage
   useEffect(() => {
@@ -271,15 +351,6 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [currency]);
-
-  // Sync Orders to localStorage
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orders));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [orders]);
 
   // Sync Client Reviews to localStorage
   useEffect(() => {
@@ -419,121 +490,297 @@ export default function App() {
     });
   }, [showToast]);
 
-  const handleAddToBag = useCallback((fragrance: Fragrance, sizeMl: 50 | 100, engraving?: string) => {
-    const unitPriceUsd = sizeMl === 50 ? fragrance.price50Usd : fragrance.price100Usd;
-    const key = `${fragrance.id}-${sizeMl}-${engraving ?? 'plain'}`;
+  const handleAuthSuccess = useCallback(
+    async (user: AuthUser, token: string) => {
+      setInMemoryAuthToken(token);
+      authUserRef.current = user;
+      setAuthUser(user);
 
-    commitBagUpdate((prev) => {
-      const existing = prev.find((item) => item.key === key);
-      if (existing) {
-        return prev.map((item) =>
-          item.key === key ? { ...item, quantity: item.quantity + 1 } : item
-        );
+      const guestItems = loadGuestBagFromStorage();
+      let nextItems: BagItem[] = [];
+      if (guestItems.length > 0) {
+        const serialized = serializeBagItems(guestItems).map((item) => ({
+          type: item.type,
+          fragranceId: item.fragranceId,
+          sizeMl: item.sizeMl,
+          engraving: item.engraving,
+          discoverySelection: item.discoverySelection,
+          quantity: item.quantity,
+        }));
+        nextItems = await apiMergeGuestCart(serialized);
+        clearGuestBagFromStorage();
+      } else {
+        nextItems = await apiGetCart();
       }
-      return [
-        ...prev,
-        {
-          key,
-          type: 'fragrance',
-          fragrance,
-          sizeMl,
-          engraving,
-          unitPriceUsd,
-          quantity: 1,
-        },
-      ];
-    });
 
+      clearPendingCheckout('guest');
+      const userOrders = await apiGetOrders();
+      applyServerCartItems(nextItems);
+      setOrders(userOrders);
+
+      showToast({
+        message: `Signed in as ${user.name} — private bag synced`,
+        actionLabel: 'View Bag',
+        onAction: () => setBagOpen(true),
+      });
+    },
+    [applyServerCartItems, showToast]
+  );
+
+  const handleLogout = useCallback(async () => {
+    const previousUserId = authUserRef.current?.id;
+    try {
+      await apiLogout();
+    } catch {
+      // Proceed with client state wipe even if network call fails
+    }
+    resetClientSessionState();
+    clearGuestBagFromStorage();
+    clearPendingCheckout('guest');
+    if (previousUserId) {
+      clearPendingCheckout(previousUserId);
+    }
+    setBagOpen(false);
     showToast({
-      message: `${fragrance.name} (${sizeMl} ML) added to your bag`,
-      actionLabel: 'View Bag',
-      onAction: () => setBagOpen(true),
+      message: 'Signed out — private bag cleared from this device',
     });
-  }, [commitBagUpdate, showToast]);
+  }, [resetClientSessionState, showToast]);
 
-  const handleAddDiscoverySet = useCallback((selectedNames: string[]) => {
-    const key = `discovery-${selectedNames.join('-')}`;
-    commitBagUpdate((prev) => {
-      const existing = prev.find((item) => item.key === key);
-      if (existing) {
-        return prev.map((item) =>
-          item.key === key ? { ...item, quantity: item.quantity + 1 } : item
-        );
+  const handleAddToBag = useCallback(
+    async (fragrance: Fragrance, sizeMl: 50 | 100, engraving?: string) => {
+      if (authUserRef.current) {
+        try {
+          const nextItems = await apiAddCartItem({
+            type: 'fragrance',
+            fragranceId: fragrance.id,
+            sizeMl,
+            engraving,
+            quantity: 1,
+          });
+          applyServerCartItems(nextItems);
+          showToast({
+            message: `${fragrance.name} (${sizeMl} ML) added to your bag`,
+            actionLabel: 'View Bag',
+            onAction: () => setBagOpen(true),
+          });
+        } catch (err) {
+          handleServerError(err, 'Could not add fragrance to your private bag.');
+        }
+        return;
       }
-      return [
-        ...prev,
-        {
-          key,
-          type: 'discovery-trio',
-          discoverySelection: selectedNames,
-          unitPriceUsd: 65,
-          quantity: 1,
-        },
-      ];
-    });
-    showToast({
-      message: 'Bespoke Discovery Trio added to your bag',
-    });
-    setBagOpen(true);
-  }, [commitBagUpdate, showToast]);
 
-  const handleUpdateQuantity = useCallback((key: string, delta: number) => {
-    commitBagUpdate((prev) =>
-      prev
-        .map((item) =>
-          item.key === key ? { ...item, quantity: item.quantity + delta } : item
-        )
-        .filter((item) => item.quantity > 0)
-    );
-  }, [commitBagUpdate]);
+      const unitPriceUsd = sizeMl === 50 ? fragrance.price50Usd : fragrance.price100Usd;
+      const key = `${fragrance.id}-${sizeMl}-${engraving ?? 'plain'}`;
 
-  const handleRemoveItem = useCallback((key: string) => {
-    commitBagUpdate((prev) => prev.filter((item) => item.key !== key));
-    showToast({ message: 'Item removed from your shopping bag' });
-  }, [commitBagUpdate, showToast]);
-
-  const handleSetItemQuantity = useCallback((key: string, quantity: number) => {
-    commitBagUpdate((prev) => {
-      if (quantity <= 0) {
-        return prev.filter((item) => item.key !== key);
-      }
-      return prev.map((item) => (item.key === key ? { ...item, quantity } : item));
-    });
-  }, [commitBagUpdate]);
-
-  const handleSwitchBagItemSize = useCallback((key: string, nextSizeMl: 50 | 100) => {
-    commitBagUpdate((prev) => {
-      const target = prev.find((item) => item.key === key);
-      if (!target || target.type !== 'fragrance' || !target.fragrance || target.sizeMl === nextSizeMl) {
-        return prev;
-      }
-      const nextPrice =
-        nextSizeMl === 50 ? target.fragrance.price50Usd : target.fragrance.price100Usd;
-      const nextKey = `${target.fragrance.id}-${nextSizeMl}-${target.engraving ?? 'plain'}`;
-      const existingNext = prev.find((item) => item.key === nextKey);
-
-      if (existingNext) {
-        return prev
-          .filter((item) => item.key !== key)
-          .map((item) =>
-            item.key === nextKey
-              ? { ...item, quantity: item.quantity + target.quantity }
-              : item
+      commitGuestBagUpdate((prev) => {
+        const existing = prev.find((item) => item.key === key);
+        if (existing) {
+          return prev.map((item) =>
+            item.key === key ? { ...item, quantity: item.quantity + 1 } : item
           );
+        }
+        return [
+          ...prev,
+          {
+            key,
+            type: 'fragrance',
+            fragrance,
+            sizeMl,
+            engraving,
+            unitPriceUsd,
+            quantity: 1,
+          },
+        ];
+      });
+
+      showToast({
+        message: `${fragrance.name} (${sizeMl} ML) added to your bag`,
+        actionLabel: 'View Bag',
+        onAction: () => setBagOpen(true),
+      });
+    },
+    [applyServerCartItems, commitGuestBagUpdate, handleServerError, showToast]
+  );
+
+  const handleAddDiscoverySet = useCallback(
+    async (selectedNames: string[]) => {
+      if (authUserRef.current) {
+        try {
+          const nextItems = await apiAddCartItem({
+            type: 'discovery-trio',
+            discoverySelection: selectedNames,
+            quantity: 1,
+          });
+          applyServerCartItems(nextItems);
+          showToast({ message: 'Bespoke Discovery Trio added to your bag' });
+          setBagOpen(true);
+        } catch (err) {
+          handleServerError(err, 'Could not add Discovery Trio to your private bag.');
+        }
+        return;
       }
 
-      return prev.map((item) =>
-        item.key === key
-          ? { ...item, key: nextKey, sizeMl: nextSizeMl, unitPriceUsd: nextPrice }
-          : item
-      );
-    });
-  }, [commitBagUpdate]);
+      const key = `discovery-${selectedNames.join('-')}`;
+      commitGuestBagUpdate((prev) => {
+        const existing = prev.find((item) => item.key === key);
+        if (existing) {
+          return prev.map((item) =>
+            item.key === key ? { ...item, quantity: item.quantity + 1 } : item
+          );
+        }
+        return [
+          ...prev,
+          {
+            key,
+            type: 'discovery-trio',
+            discoverySelection: selectedNames,
+            unitPriceUsd: 65,
+            quantity: 1,
+          },
+        ];
+      });
+      showToast({ message: 'Bespoke Discovery Trio added to your bag' });
+      setBagOpen(true);
+    },
+    [applyServerCartItems, commitGuestBagUpdate, handleServerError, showToast]
+  );
 
-  const handleClearBag = useCallback(() => {
-    commitBagUpdate(() => []);
+  const handleUpdateQuantity = useCallback(
+    async (key: string, delta: number) => {
+      const target = bagItemsRef.current.find((item) => item.key === key);
+      if (!target) return;
+      const nextQty = target.quantity + delta;
+
+      if (authUserRef.current) {
+        try {
+          const nextItems =
+            nextQty <= 0
+              ? await apiRemoveCartItem(key)
+              : await apiUpdateCartItemQuantity(key, nextQty);
+          applyServerCartItems(nextItems);
+        } catch (err) {
+          handleServerError(err, 'Unable to update item quantity.');
+        }
+        return;
+      }
+
+      commitGuestBagUpdate((prev) =>
+        prev
+          .map((item) =>
+            item.key === key ? { ...item, quantity: item.quantity + delta } : item
+          )
+          .filter((item) => item.quantity > 0)
+      );
+    },
+    [applyServerCartItems, commitGuestBagUpdate, handleServerError]
+  );
+
+  const handleRemoveItem = useCallback(
+    async (key: string) => {
+      if (authUserRef.current) {
+        try {
+          const nextItems = await apiRemoveCartItem(key);
+          applyServerCartItems(nextItems);
+          showToast({ message: 'Item removed from your shopping bag' });
+        } catch (err) {
+          handleServerError(err, 'Unable to remove item from bag.');
+        }
+        return;
+      }
+
+      commitGuestBagUpdate((prev) => prev.filter((item) => item.key !== key));
+      showToast({ message: 'Item removed from your shopping bag' });
+    },
+    [applyServerCartItems, commitGuestBagUpdate, handleServerError, showToast]
+  );
+
+  const handleSetItemQuantity = useCallback(
+    async (key: string, quantity: number) => {
+      if (authUserRef.current) {
+        try {
+          const nextItems =
+            quantity <= 0
+              ? await apiRemoveCartItem(key)
+              : await apiUpdateCartItemQuantity(key, quantity);
+          applyServerCartItems(nextItems);
+        } catch (err) {
+          handleServerError(err, 'Unable to update item quantity.');
+        }
+        return;
+      }
+
+      commitGuestBagUpdate((prev) => {
+        if (quantity <= 0) {
+          return prev.filter((item) => item.key !== key);
+        }
+        return prev.map((item) => (item.key === key ? { ...item, quantity } : item));
+      });
+    },
+    [applyServerCartItems, commitGuestBagUpdate, handleServerError]
+  );
+
+  const handleSwitchBagItemSize = useCallback(
+    async (key: string, nextSizeMl: 50 | 100) => {
+      if (authUserRef.current) {
+        try {
+          const nextItems = await apiSwitchCartItemSize(key, nextSizeMl);
+          applyServerCartItems(nextItems);
+        } catch (err) {
+          handleServerError(err, 'Unable to change flacon size.');
+        }
+        return;
+      }
+
+      commitGuestBagUpdate((prev) => {
+        const target = prev.find((item) => item.key === key);
+        if (
+          !target ||
+          target.type !== 'fragrance' ||
+          !target.fragrance ||
+          target.sizeMl === nextSizeMl
+        ) {
+          return prev;
+        }
+        const nextPrice =
+          nextSizeMl === 50 ? target.fragrance.price50Usd : target.fragrance.price100Usd;
+        const nextKey = `${target.fragrance.id}-${nextSizeMl}-${target.engraving ?? 'plain'}`;
+        const existingNext = prev.find((item) => item.key === nextKey);
+
+        if (existingNext) {
+          return prev
+            .filter((item) => item.key !== key)
+            .map((item) =>
+              item.key === nextKey
+                ? { ...item, quantity: item.quantity + target.quantity }
+                : item
+            );
+        }
+
+        return prev.map((item) =>
+          item.key === key
+            ? { ...item, key: nextKey, sizeMl: nextSizeMl, unitPriceUsd: nextPrice }
+            : item
+        );
+      });
+    },
+    [applyServerCartItems, commitGuestBagUpdate, handleServerError]
+  );
+
+  const handleClearBag = useCallback(async () => {
+    if (authUserRef.current) {
+      try {
+        const nextItems = await apiClearCart();
+        applyServerCartItems(nextItems);
+        showToast({ message: 'Shopping bag cleared' });
+      } catch (err) {
+        handleServerError(err, 'Unable to clear shopping bag.');
+      }
+      return;
+    }
+
+    commitGuestBagUpdate(() => []);
     showToast({ message: 'Shopping bag cleared' });
-  }, [commitBagUpdate, showToast]);
+  }, [applyServerCartItems, commitGuestBagUpdate, handleServerError, showToast]);
 
   const handleApplyConciergeCatalogFilter = useCallback((filter: {
     query?: string;
@@ -554,30 +801,36 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [clearAllFilters]);
 
-  const handlePlaceOrder = useCallback((
-    order: OrderRecord,
-    orderedItems?: OrderedItemSnapshot[]
-  ) => {
-    setOrders((prev) => {
-      const nextOrders = prev.some((o) => o.orderNumber === order.orderNumber)
-        ? prev
-        : [order, ...prev];
-      try {
-        window.localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(nextOrders));
-      } catch {
-        // Ignore storage quota errors
+  const handlePlaceOrder = useCallback(
+    async (order: OrderRecord, orderedItems?: OrderedItemSnapshot[]) => {
+      if (authUserRef.current) {
+        try {
+          const result = await apiPlaceOrder(order, orderedItems);
+          applyServerCartItems(result.items);
+          setOrders(result.orders);
+          showToast({
+            message: `Order #${order.orderNumber} sent — purchased items removed from bag`,
+            actionLabel: 'Track Order',
+            onAction: () => setAccountOpen(true),
+          });
+        } catch (err) {
+          handleServerError(err, 'Could not record your order.');
+        }
+        return;
       }
-      return nextOrders;
-    });
 
-    commitBagUpdate((prev) => deductOrderedSnapshot(prev, orderedItems));
-
-    showToast({
-      message: `Order #${order.orderNumber} sent — purchased items removed from bag`,
-      actionLabel: 'Track Order',
-      onAction: () => setAccountOpen(true),
-    });
-  }, [commitBagUpdate, showToast]);
+      setOrders((prev) =>
+        prev.some((o) => o.orderNumber === order.orderNumber) ? prev : [order, ...prev]
+      );
+      commitGuestBagUpdate((prev) => deductOrderedSnapshot(prev, orderedItems));
+      showToast({
+        message: `Order #${order.orderNumber} sent — purchased items removed from bag`,
+        actionLabel: 'Track Order',
+        onAction: () => setAccountOpen(true),
+      });
+    },
+    [applyServerCartItems, commitGuestBagUpdate, handleServerError, showToast]
+  );
 
   const handleSelectCategoryFilter = useCallback((category: {
     family?: 'Oriental & Amber';
@@ -676,6 +929,7 @@ export default function App() {
         bagTotalUsd={bagTotalUsd}
         onOpenBag={() => setBagOpen(true)}
         onOpenAccount={() => setAccountOpen(true)}
+        authUser={authUser}
         onSelectFragrance={setActiveFragrance}
       />
 
@@ -843,6 +1097,11 @@ export default function App() {
             isOpen={bagOpen}
             items={bagItems}
             currency={currency}
+            authUser={authUser}
+            onOpenAccount={() => {
+              setBagOpen(false);
+              setAccountOpen(true);
+            }}
             onClose={() => setBagOpen(false)}
             onUpdateQuantity={handleUpdateQuantity}
             onRemoveItem={handleRemoveItem}
@@ -883,6 +1142,9 @@ export default function App() {
             isOpen={accountOpen}
             orders={orders}
             currency={currency}
+            authUser={authUser}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
             onClose={() => setAccountOpen(false)}
           />
         )}
