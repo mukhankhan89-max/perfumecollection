@@ -65,6 +65,7 @@ export interface StorefrontCategory {
   tagline: string;
   description: string;
   heroProductId: string;
+  image?: string;
   sortOrder: number;
 }
 

@@ -1,33 +1,149 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
+  Clock,
+  Copy,
   Edit3,
   Eye,
   EyeOff,
+  FileText,
+  Image as ImageIcon,
+  LogOut,
   Plus,
+  RefreshCw,
   Save,
+  ShieldCheck,
   Star,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { SiteContentBundle } from '../data/siteContent';
 import { isSafeImageUrl } from '../data/siteContent';
-import type { ManagedProduct, ManagedReview } from '../utils/adminApi';
+import {
+  type AdminActivityEntry,
+  AdminApiError,
+  type AdminUser,
+  type ManagedProduct,
+  type ManagedReview,
+  type UploadedMediaItem,
+  adminUploadImage,
+} from '../utils/adminApi';
 
 const INPUT_CLASS =
   'w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md placeholder:text-[#7c7162]';
 const LABEL_CLASS = 'text-[10px] font-semibold uppercase tracking-widest text-[#9e8f76] block mb-1';
+
+export function ImageUploadField({
+  label,
+  value,
+  onChange,
+  placeholder = '/assets/aistudio/... or https://...',
+  onNotify,
+  onUnauthorized,
+  onUploaded,
+}: {
+  label: string;
+  value: string;
+  onChange: (url: string) => void;
+  placeholder?: string;
+  onNotify: (type: 'success' | 'error', text: string) => void;
+  onUnauthorized?: () => void;
+  onUploaded?: (item: UploadedMediaItem) => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploading(true);
+    try {
+      const item = await adminUploadImage(file);
+      onChange(item.url);
+      if (onUploaded) onUploaded(item);
+      onNotify('success', `Uploaded "${item.filename}".`);
+    } catch (err) {
+      if (err instanceof AdminApiError && err.status === 401 && onUnauthorized) {
+        onUnauthorized();
+      } else {
+        onNotify('error', err instanceof Error ? err.message : 'Image upload failed.');
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <label className={LABEL_CLASS}>{label}</label>
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          className={INPUT_CLASS}
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => fileInputRef.current?.click()}
+          className="shrink-0 px-3.5 py-2.5 rounded-md bg-[#1e1813] border border-[#efb75a]/50 hover:bg-[#efb75a] hover:text-[#150f08] disabled:opacity-50 text-[#efb75a] text-[11px] font-semibold uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          <span>{uploading ? 'Uploading...' : value.trim() ? 'Replace' : 'Upload'}</span>
+        </button>
+        {value.trim() && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            aria-label={`Clear ${label}`}
+            title="Clear image"
+            className="shrink-0 p-2.5 rounded-md bg-[#150f0c] border border-[#2d251b] hover:border-[#f02c24] text-[#9e8f76] hover:text-[#ffb4ab] transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+        {value.trim() && isSafeImageUrl(value) && (
+          <img
+            src={value.trim()}
+            alt="Preview"
+            className="w-11 h-11 rounded object-cover border border-[#2d251b] shrink-0"
+          />
+        )}
+      </div>
+      <p className="text-[10px] text-[#7c7162]">
+        Paste a secure URL or upload PNG, JPEG, or WebP (max 2 MB).
+      </p>
+    </div>
+  );
+}
 
 export function AdminContentSection({
   content,
   products,
   onSaveSection,
   onNotify,
+  onUnauthorized,
+  onMediaUploaded,
 }: {
   content: SiteContentBundle;
   products: ManagedProduct[];
   onSaveSection: (section: keyof SiteContentBundle, value: unknown) => Promise<void>;
   onNotify: (type: 'success' | 'error', text: string) => void;
+  onUnauthorized?: () => void;
+  onMediaUploaded?: (item: UploadedMediaItem) => void;
 }) {
   const [subTab, setSubTab] = useState<'hero' | 'announcement' | 'promoBanners' | 'about' | 'contact' | 'bestSellerIds'>('hero');
   const [hero, setHero] = useState(content.hero);
@@ -37,6 +153,16 @@ export function AdminContentSection({
   const [contact, setContact] = useState(content.contact);
   const [bestSellerIds, setBestSellerIds] = useState<string[]>(content.bestSellerIds);
   const [saving, setSaving] = useState(false);
+
+  // Keep form fields synced whenever content is reloaded or updated from the server
+  useEffect(() => {
+    setHero(content.hero);
+    setAnnouncement(content.announcement);
+    setPromoBanners(content.promoBanners);
+    setAbout(content.about);
+    setContact(content.contact);
+    setBestSellerIds(content.bestSellerIds);
+  }, [content]);
 
   const handleSave = async (section: keyof SiteContentBundle, payload: unknown) => {
     if (section === 'hero') {
@@ -55,7 +181,11 @@ export function AdminContentSection({
       await onSaveSection(section, payload);
       onNotify('success', 'Website content updated and published live.');
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to save content.');
+      if (err instanceof AdminApiError && err.status === 401 && onUnauthorized) {
+        onUnauthorized();
+      } else {
+        onNotify('error', err instanceof Error ? err.message : 'Failed to save content.');
+      }
     } finally {
       setSaving(false);
     }
@@ -156,24 +286,22 @@ export function AdminContentSection({
             />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className={LABEL_CLASS}>Desktop Banner Image URL</label>
-              <input
-                type="text"
-                value={hero.desktopImage}
-                onChange={(e) => setHero({ ...hero, desktopImage: e.target.value })}
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLASS}>Mobile Banner Image URL</label>
-              <input
-                type="text"
-                value={hero.mobileImage}
-                onChange={(e) => setHero({ ...hero, mobileImage: e.target.value })}
-                className={INPUT_CLASS}
-              />
-            </div>
+            <ImageUploadField
+              label="Desktop Banner Image"
+              value={hero.desktopImage}
+              onChange={(url) => setHero({ ...hero, desktopImage: url })}
+              onNotify={onNotify}
+              onUnauthorized={onUnauthorized}
+              onUploaded={onMediaUploaded}
+            />
+            <ImageUploadField
+              label="Mobile Banner Image"
+              value={hero.mobileImage}
+              onChange={(url) => setHero({ ...hero, mobileImage: url })}
+              onNotify={onNotify}
+              onUnauthorized={onUnauthorized}
+              onUploaded={onMediaUploaded}
+            />
           </div>
           <button
             type="button"
@@ -572,6 +700,7 @@ export function AdminReviewsSection({
   onUpdateReview,
   onDeleteReview,
   onNotify,
+  onUnauthorized,
 }: {
   reviews: ManagedReview[];
   products: ManagedProduct[];
@@ -594,6 +723,7 @@ export function AdminReviewsSection({
   ) => Promise<void>;
   onDeleteReview: (id: string) => Promise<void>;
   onNotify: (type: 'success' | 'error', text: string) => void;
+  onUnauthorized?: () => void;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ManagedReview | null>(null);
@@ -604,6 +734,8 @@ export function AdminReviewsSection({
   const [isApproved, setIsApproved] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<ManagedReview | null>(null);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const openCreate = () => {
     setEditing(null);
@@ -639,7 +771,11 @@ export function AdminReviewsSection({
       }
       setModalOpen(false);
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to save review.');
+      if (err instanceof AdminApiError && err.status === 401 && onUnauthorized) {
+        onUnauthorized();
+      } else {
+        onNotify('error', err instanceof Error ? err.message : 'Failed to save review.');
+      }
     } finally {
       setSaving(false);
     }
@@ -712,14 +848,26 @@ export function AdminReviewsSection({
                 <div className="flex items-center gap-2 pt-3 border-t border-[#26221d]">
                   <button
                     type="button"
+                    disabled={togglingId === rev.id}
                     onClick={async () => {
-                      await onUpdateReview(rev.id, { isApproved: !rev.isApproved });
-                      onNotify('success', rev.isApproved ? 'Review hidden from site.' : 'Review published live.');
+                      setTogglingId(rev.id);
+                      try {
+                        await onUpdateReview(rev.id, { isApproved: !rev.isApproved });
+                        onNotify('success', rev.isApproved ? 'Review hidden from site.' : 'Review published live.');
+                      } catch (err) {
+                        if (err instanceof AdminApiError && err.status === 401 && onUnauthorized) {
+                          onUnauthorized();
+                        } else {
+                          onNotify('error', err instanceof Error ? err.message : 'Failed to update review.');
+                        }
+                      } finally {
+                        setTogglingId(null);
+                      }
                     }}
-                    className="px-3 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] text-[11px] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] disabled:opacity-50 text-[11px] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1.5"
                   >
                     {rev.isApproved ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    <span>{rev.isApproved ? 'Hide' : 'Publish'}</span>
+                    <span>{togglingId === rev.id ? 'Updating...' : rev.isApproved ? 'Hide' : 'Publish'}</span>
                   </button>
                   <button
                     type="button"
@@ -791,6 +939,9 @@ export function AdminReviewsSection({
                 onChange={(e) => setFragranceId(e.target.value)}
                 className={INPUT_CLASS}
               >
+                {!products.some((p) => p.id === fragranceId) && fragranceId && (
+                  <option value={fragranceId}>{fragranceId}</option>
+                )}
                 {products.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
@@ -845,26 +996,374 @@ export function AdminReviewsSection({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="px-4 py-2 text-xs border border-[#2d251b] rounded-md text-[#c9bea9]"
+                className="px-4 py-2 text-xs border border-[#2d251b] rounded-md text-[#c9bea9] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={deleting}
                 onClick={async () => {
-                  await onDeleteReview(deleteTarget.id);
-                  setDeleteTarget(null);
-                  onNotify('success', 'Review deleted.');
+                  setDeleting(true);
+                  try {
+                    await onDeleteReview(deleteTarget.id);
+                    setDeleteTarget(null);
+                    onNotify('success', 'Review deleted.');
+                  } catch (err) {
+                    if (err instanceof AdminApiError && err.status === 401 && onUnauthorized) {
+                      onUnauthorized();
+                    } else {
+                      onNotify('error', err instanceof Error ? err.message : 'Failed to delete review.');
+                    }
+                  } finally {
+                    setDeleting(false);
+                  }
                 }}
-                className="px-4 py-2 text-xs bg-[#f02c24] text-white rounded-md font-semibold"
+                className="px-4 py-2 text-xs bg-[#f02c24] text-white rounded-md font-semibold disabled:opacity-50"
               >
-                Delete
+                {deleting ? 'Deleting...' : 'Delete'}
               </button>
             </div>
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+export function AdminSettingsSection({
+  adminUser,
+  envConfigured,
+  envPartial,
+  envHashInvalid,
+  content,
+  mediaItems,
+  activityLog,
+  onUploadedMedia,
+  onDeleteMedia,
+  onRefreshActivity,
+  onOpenContent,
+  onSignOut,
+  onNotify,
+  onUnauthorized,
+}: {
+  adminUser: AdminUser;
+  envConfigured: boolean;
+  envPartial: boolean;
+  envHashInvalid: boolean;
+  content: SiteContentBundle;
+  mediaItems: UploadedMediaItem[];
+  activityLog: AdminActivityEntry[];
+  onUploadedMedia: (item: UploadedMediaItem) => void;
+  onDeleteMedia: (item: UploadedMediaItem) => void;
+  onRefreshActivity: () => Promise<void>;
+  onOpenContent: () => void;
+  onSignOut: () => void;
+  onNotify: (type: 'success' | 'error', text: string) => void;
+  onUnauthorized?: () => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [refreshingLog, setRefreshingLog] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleLibraryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    try {
+      const item = await adminUploadImage(file);
+      onUploadedMedia(item);
+      onNotify('success', `Uploaded "${item.filename}" to Media Library.`);
+    } catch (err) {
+      if (err instanceof AdminApiError && err.status === 401 && onUnauthorized) {
+        onUnauthorized();
+      } else {
+        onNotify('error', err instanceof Error ? err.message : 'Upload failed.');
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleCopyUrl = async (item: UploadedMediaItem) => {
+    try {
+      await navigator.clipboard.writeText(item.url);
+      setCopiedId(item.id);
+      onNotify('success', 'Image URL copied.');
+      window.setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 2000);
+    } catch {
+      onNotify('error', 'Unable to copy URL to clipboard.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="font-display text-2xl text-[#f5efe6]">Settings, Media &amp; Audit Log</h2>
+        <p className="text-xs text-[#9e8f76] mt-1">
+          Review administrator authentication status, manage uploaded images, and inspect recent admin actions.
+        </p>
+      </div>
+
+      {/* Account & Storefront Summary */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-lg text-[#f5efe6] inline-flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#efb75a]" />
+              <span>Admin Session &amp; Security</span>
+            </h3>
+            <span
+              className={`px-2.5 py-1 rounded text-[10px] font-semibold uppercase tracking-wider ${
+                envPartial || envHashInvalid
+                  ? 'bg-[#2a1d10] text-[#f2bc61] border border-[#efb75a]/50'
+                  : envConfigured
+                  ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-800/50'
+                  : 'bg-[#1e1813] text-[#c9bea9] border border-[#2d251b]'
+              }`}
+            >
+              {envPartial
+                ? 'Env Incomplete'
+                : envHashInvalid
+                ? 'Invalid Hash'
+                : envConfigured
+                ? 'Env Verified'
+                : 'DB Credential'}
+            </span>
+          </div>
+
+          <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#9e8f76]">Signed-in Email</span>
+              <span className="text-[#f5efe6] font-medium truncate">{adminUser.email}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#9e8f76]">Environment Secrets</span>
+              <span className="text-[#c9bea9]">
+                {envConfigured
+                  ? 'ADMIN_EMAIL & ADMIN_PASSWORD_HASH active'
+                  : 'Using claimed database credential'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#9e8f76]">Session Duration</span>
+              <span className="text-[#c9bea9]">24 hours (HTTP-only cookie, server-revoked)</span>
+            </div>
+          </div>
+
+          {(envPartial || envHashInvalid) && (
+            <div className="bg-[#2a1d10] border border-[#efb75a]/40 rounded-lg px-3.5 py-2.5 text-xs text-[#f2bc61] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {envPartial
+                  ? 'Set both ADMIN_EMAIL and ADMIN_PASSWORD_HASH in your environment variables.'
+                  : 'ADMIN_PASSWORD_HASH must use scrypt$<salt_hex>$<128_hex_hash> format.'}
+              </span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="px-4 py-2 rounded-md bg-[#2a1210] border border-[#f02c24]/40 hover:border-[#f02c24] text-xs text-[#ffb4ab] inline-flex items-center gap-2"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out of Admin Panel</span>
+          </button>
+        </div>
+
+        <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-lg text-[#f5efe6] inline-flex items-center gap-2">
+              <FileText className="w-5 h-5 text-[#efb75a]" />
+              <span>Store &amp; Concierge Details</span>
+            </h3>
+            <button
+              type="button"
+              onClick={onOpenContent}
+              className="text-[11px] uppercase tracking-widest text-[#efb75a] hover:underline"
+            >
+              Edit Content
+            </button>
+          </div>
+          <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#9e8f76]">Concierge Email</span>
+              <span className="text-[#f5efe6] truncate">{content.contact.email}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#9e8f76]">Concierge Phone</span>
+              <span className="text-[#f5efe6]">{content.contact.phone}</span>
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-[#9e8f76] shrink-0">Salon Address</span>
+              <span className="text-[#c9bea9] text-right">{content.contact.address}</span>
+            </div>
+          </div>
+          <p className="text-[11px] text-[#7c7162] leading-relaxed">
+            Uploaded media files are validated for PNG, JPEG, or WebP magic bytes (max 2 MB) and served safely from SQLite at <code className="text-[#efb75a]">/api/media/:id</code>.
+          </p>
+        </div>
+      </div>
+
+      {/* Media Library */}
+      <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-xl text-[#f5efe6] inline-flex items-center gap-2">
+              <ImageIcon className="w-5 h-5 text-[#efb75a]" />
+              <span>Media Library</span>
+            </h3>
+            <p className="text-xs text-[#9e8f76] mt-0.5">
+              {mediaItems.length} uploaded image{mediaItems.length === 1 ? '' : 's'} available for products, categories, and banners.
+            </p>
+          </div>
+          <div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={handleLibraryUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] disabled:opacity-50 px-4 py-2 rounded-md text-xs font-semibold uppercase tracking-widest inline-flex items-center gap-2"
+            >
+              <Upload className="w-4 h-4" />
+              <span>{uploading ? 'Uploading...' : 'Upload Image'}</span>
+            </button>
+          </div>
+        </div>
+
+        {mediaItems.length === 0 ? (
+          <div className="bg-[#150f0c] border border-dashed border-[#2d251b] rounded-lg p-8 text-center text-xs text-[#9e8f76]">
+            No images uploaded yet. Upload PNG, JPEG, or WebP files (max 2 MB) here or directly inside Products, Categories, or Hero Banner.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {mediaItems.map((item) => (
+              <div
+                key={item.id}
+                className="bg-[#150f0c] border border-[#26221d] rounded-lg overflow-hidden flex flex-col"
+              >
+                <div className="h-32 bg-[#0b0806] flex items-center justify-center overflow-hidden">
+                  <img
+                    src={item.url}
+                    alt={item.filename}
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                </div>
+                <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#f5efe6] truncate" title={item.filename}>
+                      {item.filename}
+                    </p>
+                    <p className="text-[10px] text-[#9e8f76]">
+                      {item.mimeType.replace('image/', '').toUpperCase()} · {Math.max(1, Math.round(item.sizeBytes / 1024))} KB
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyUrl(item)}
+                      className="flex-1 px-2.5 py-1.5 rounded bg-[#0d0a08] border border-[#2d251b] hover:border-[#efb75a] text-[10px] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center justify-center gap-1"
+                    >
+                      {copiedId === item.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedId === item.id ? 'Copied' : 'Copy URL'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMedia(item)}
+                      aria-label={`Delete ${item.filename}`}
+                      className="p-1.5 rounded bg-[#2a1210] border border-[#f02c24]/40 hover:border-[#f02c24] text-[#ffb4ab]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Admin Activity Log */}
+      <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl overflow-hidden">
+        <div className="p-5 border-b border-[#26221d] flex items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-xl text-[#f5efe6] inline-flex items-center gap-2">
+              <Clock className="w-5 h-5 text-[#efb75a]" />
+              <span>Admin Activity Log</span>
+            </h3>
+            <p className="text-xs text-[#9e8f76] mt-0.5">
+              Latest actions performed inside the Admin Panel (retains up to 250 entries).
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={refreshingLog}
+            onClick={async () => {
+              setRefreshingLog(true);
+              try {
+                await onRefreshActivity();
+              } finally {
+                setRefreshingLog(false);
+              }
+            }}
+            className="px-3 py-1.5 rounded-md bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] disabled:opacity-50 text-[11px] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingLog ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {activityLog.length === 0 ? (
+          <p className="p-8 text-center text-xs text-[#9e8f76]">No admin activity recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#150f0c] text-[#9e8f76] uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Target</th>
+                  <th className="px-4 py-3">Details</th>
+                  <th className="px-4 py-3">Admin</th>
+                  <th className="px-4 py-3 text-right">Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#26221d]">
+                {activityLog.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-[#150f0c]/60">
+                    <td className="px-4 py-3 font-medium text-[#efb75a] whitespace-nowrap">
+                      {entry.action}
+                    </td>
+                    <td className="px-4 py-3 text-[#f5efe6] max-w-[180px] truncate">
+                      {entry.target}
+                    </td>
+                    <td className="px-4 py-3 text-[#c9bea9] max-w-[260px] truncate">
+                      {entry.details || '—'}
+                    </td>
+                    <td className="px-4 py-3 text-[#9e8f76] whitespace-nowrap">
+                      {entry.adminEmail}
+                    </td>
+                    <td className="px-4 py-3 text-right text-[#9e8f76] whitespace-nowrap tabular-nums">
+                      {new Date(entry.createdAt).toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

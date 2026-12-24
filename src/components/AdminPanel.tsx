@@ -3,10 +3,14 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  Clock,
   DollarSign,
   Edit3,
+  Eye,
+  EyeOff,
   FileText,
   FolderOpen,
+  History,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -14,7 +18,9 @@ import {
   MessageSquare,
   Package,
   Plus,
+  RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   ShoppingBag,
   Trash2,
@@ -28,6 +34,7 @@ import type { SiteContentBundle, StorefrontCategory } from '../data/siteContent'
 import { DEFAULT_SITE_CONTENT, isSafeImageUrl } from '../data/siteContent';
 import { AuraNoirEmblem } from './AuraVisuals';
 import {
+  type AdminActivityEntry,
   AdminApiError,
   type AdminDashboardMetrics,
   type AdminUser,
@@ -35,19 +42,23 @@ import {
   type ManagedOrder,
   type ManagedProduct,
   type ManagedReview,
+  type UploadedMediaItem,
   adminCreateCategory,
   adminCreateProduct,
   adminCreateReview,
   adminDeleteCategory,
   adminDeleteCustomer,
+  adminDeleteMedia,
   adminDeleteOrder,
   adminDeleteProduct,
   adminDeleteReview,
   adminGetContent,
   adminGetDashboard,
   adminGetSession,
+  adminListActivity,
   adminListCategories,
   adminListCustomers,
+  adminListMedia,
   adminListOrders,
   adminListProducts,
   adminListReviews,
@@ -60,8 +71,14 @@ import {
   adminUpdateOrder,
   adminUpdateProduct,
   adminUpdateReview,
+  setInMemoryAdminToken,
 } from '../utils/adminApi';
-import { AdminContentSection, AdminReviewsSection } from './AdminContentAndReviews';
+import {
+  AdminContentSection,
+  AdminReviewsSection,
+  AdminSettingsSection,
+  ImageUploadField,
+} from './AdminContentAndReviews';
 
 type AdminSection =
   | 'dashboard'
@@ -70,7 +87,8 @@ type AdminSection =
   | 'orders'
   | 'customers'
   | 'content'
-  | 'reviews';
+  | 'reviews'
+  | 'settings';
 
 const INPUT_CLASS =
   'w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md placeholder:text-[#7c7162]';
@@ -110,6 +128,8 @@ export default function AdminPanel({
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [envConfigured, setEnvConfigured] = useState(false);
+  const [envPartial, setEnvPartial] = useState(false);
+  const [envHashInvalid, setEnvHashInvalid] = useState(false);
 
   // Login / Setup Form State
   const [loginEmail, setLoginEmail] = useState('');
@@ -122,6 +142,7 @@ export default function AdminPanel({
   const [section, setSection] = useState<AdminSection>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<AdminDashboardMetrics | null>(null);
   const [products, setProducts] = useState<ManagedProduct[]>([]);
   const [categories, setCategories] = useState<StorefrontCategory[]>([]);
@@ -129,6 +150,9 @@ export default function AdminPanel({
   const [customers, setCustomers] = useState<ManagedCustomer[]>([]);
   const [reviews, setReviews] = useState<ManagedReview[]>([]);
   const [content, setContent] = useState<SiteContentBundle>(DEFAULT_SITE_CONTENT);
+  const [mediaItems, setMediaItems] = useState<UploadedMediaItem[]>([]);
+  const [activityLog, setActivityLog] = useState<AdminActivityEntry[]>([]);
+  const [togglingProductId, setTogglingProductId] = useState<string | null>(null);
 
   // Notifications & Confirm Modal
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -185,6 +209,7 @@ export default function AdminPanel({
     tagline: '',
     description: '',
     heroProductId: 'oud-celeste',
+    image: '',
     sortOrder: '6',
   });
   const [savingCategory, setSavingCategory] = useState(false);
@@ -196,9 +221,12 @@ export default function AdminPanel({
   const [orderEditNotes, setOrderEditNotes] = useState('');
   const [savingOrder, setSavingOrder] = useState(false);
 
-  // Customer Edit Modal State
+  // Customer Edit Modal & Order History Drawer State
   const [editingCustomer, setEditingCustomer] = useState<ManagedCustomer | null>(null);
+  const [historyCustomer, setHistoryCustomer] = useState<ManagedCustomer | null>(null);
   const [customerEditName, setCustomerEditName] = useState('');
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [togglingCustomerId, setTogglingCustomerId] = useState<string | null>(null);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setNotice({ type, text });
@@ -207,16 +235,41 @@ export default function AdminPanel({
     }, 3800);
   }, []);
 
+  const clearWorkspaceState = useCallback(() => {
+    setMetrics(null);
+    setProducts([]);
+    setCategories([]);
+    setOrders([]);
+    setCustomers([]);
+    setReviews([]);
+    setMediaItems([]);
+    setActivityLog([]);
+    setContent(DEFAULT_SITE_CONTENT);
+    setLoadError(null);
+    setActiveOrder(null);
+    setEditingCustomer(null);
+    setHistoryCustomer(null);
+    setEditingProduct(null);
+    setEditingCategory(null);
+    setProductModalOpen(false);
+    setCategoryModalOpen(false);
+    setConfirmDialog(null);
+    setTogglingProductId(null);
+  }, []);
+
   const handleUnauthorized = useCallback(() => {
+    setInMemoryAdminToken(null);
     setAdminUser(null);
+    clearWorkspaceState();
     setAuthError('Your admin session has expired. Please sign in again.');
     window.history.replaceState({}, '', '/admin/login');
-  }, []);
+  }, [clearWorkspaceState]);
 
   const loadAllAdminData = useCallback(async () => {
     setLoadingData(true);
+    setLoadError(null);
     try {
-      const [dash, prods, cats, ords, custs, revs, cnt] = await Promise.all([
+      const [dash, prods, cats, ords, custs, revs, cnt, media, activity] = await Promise.all([
         adminGetDashboard(),
         adminListProducts(),
         adminListCategories(),
@@ -224,6 +277,8 @@ export default function AdminPanel({
         adminListCustomers(),
         adminListReviews(),
         adminGetContent(),
+        adminListMedia(),
+        adminListActivity(),
       ]);
       setMetrics(dash);
       setProducts(prods);
@@ -232,11 +287,15 @@ export default function AdminPanel({
       setCustomers(custs);
       setReviews(revs);
       setContent(cnt);
+      setMediaItems(media);
+      setActivityLog(activity);
     } catch (err) {
       if (err instanceof AdminApiError && err.status === 401) {
         handleUnauthorized();
       } else {
-        notify('error', err instanceof Error ? err.message : 'Failed to load admin data.');
+        const msg = err instanceof Error ? err.message : 'Failed to load admin data.';
+        setLoadError(msg);
+        notify('error', msg);
       }
     } finally {
       setLoadingData(false);
@@ -245,11 +304,21 @@ export default function AdminPanel({
 
   const refreshMetrics = useCallback(async () => {
     try {
-      const dash = await adminGetDashboard();
+      const [dash, activity] = await Promise.all([
+        adminGetDashboard(),
+        adminListActivity().catch(() => null),
+      ]);
       setMetrics(dash);
-    } catch {
-      // Non-blocking metrics refresh
+      if (activity) setActivityLog(activity);
+    } catch (err) {
+      if (err instanceof AdminApiError && err.status === 401) {
+        handleUnauthorized();
+      }
     }
+  }, [handleUnauthorized]);
+
+  const handleMediaUploaded = useCallback((item: UploadedMediaItem) => {
+    setMediaItems((prev) => [item, ...prev.filter((row) => row.id !== item.id)]);
   }, []);
 
   useEffect(() => {
@@ -260,6 +329,8 @@ export default function AdminPanel({
         if (!active) return;
         setEnvConfigured(state.envConfigured);
         setSetupRequired(state.setupRequired);
+        setEnvPartial(Boolean(state.envPartial));
+        setEnvHashInvalid(Boolean(state.envHashInvalid));
         if (state.authenticated && state.admin) {
           setAdminUser(state.admin);
           if (window.location.pathname === '/admin/login') {
@@ -272,9 +343,10 @@ export default function AdminPanel({
             window.history.replaceState({}, '', '/admin/login');
           }
         }
-      } catch {
+      } catch (err) {
         if (!active) return;
         setAdminUser(null);
+        setAuthError(err instanceof Error ? err.message : 'Unable to reach admin authentication server.');
       } finally {
         if (active) setAuthChecking(false);
       }
@@ -283,6 +355,35 @@ export default function AdminPanel({
       active = false;
     };
   }, [loadAllAdminData]);
+
+  // Allow Escape key to dismiss active admin modals/drawers cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (confirmDialog && !confirmBusy) setConfirmDialog(null);
+      else if (productModalOpen && !savingProduct) setProductModalOpen(false);
+      else if (categoryModalOpen && !savingCategory) setCategoryModalOpen(false);
+      else if (editingCustomer && !savingCustomer) setEditingCustomer(null);
+      else if (historyCustomer) setHistoryCustomer(null);
+      else if (activeOrder && !savingOrder) setActiveOrder(null);
+      else if (sidebarOpen) setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    confirmDialog,
+    confirmBusy,
+    productModalOpen,
+    savingProduct,
+    categoryModalOpen,
+    savingCategory,
+    editingCustomer,
+    savingCustomer,
+    historyCustomer,
+    activeOrder,
+    savingOrder,
+    sidebarOpen,
+  ]);
 
   const handleAdminAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -329,18 +430,20 @@ export default function AdminPanel({
   };
 
   const handleLogout = async () => {
-    await adminLogout();
-    setAdminUser(null);
-    setMetrics(null);
-    setProducts([]);
-    setCategories([]);
-    setOrders([]);
-    setCustomers([]);
-    setReviews([]);
-    setSection('dashboard');
-    setLoginPassword('');
-    setAuthError('');
-    window.history.replaceState({}, '', '/admin/login');
+    try {
+      await adminLogout();
+    } catch {
+      // Local session state is cleared regardless
+    } finally {
+      setInMemoryAdminToken(null);
+      setAdminUser(null);
+      clearWorkspaceState();
+      setSection('dashboard');
+      setLoginPassword('');
+      setLoginConfirmPassword('');
+      setAuthError('');
+      window.history.replaceState({}, '', '/admin/login');
+    }
   };
 
   // Filtered Lists
@@ -404,6 +507,17 @@ export default function AdminPanel({
     customerPage * PAGE_SIZE
   );
   const customerTotalPages = Math.max(1, Math.ceil(filteredCustomers.length / PAGE_SIZE));
+
+  // Clamp pagination indices if items are deleted or filtered out
+  useEffect(() => {
+    if (productPage > productTotalPages) setProductPage(productTotalPages);
+  }, [productPage, productTotalPages]);
+  useEffect(() => {
+    if (orderPage > orderTotalPages) setOrderPage(orderTotalPages);
+  }, [orderPage, orderTotalPages]);
+  useEffect(() => {
+    if (customerPage > customerTotalPages) setCustomerPage(customerTotalPages);
+  }, [customerPage, customerTotalPages]);
 
   // Product Modal Handlers
   const openAddProduct = () => {
@@ -529,6 +643,7 @@ export default function AdminPanel({
       tagline: '',
       description: '',
       heroProductId: products[0]?.id ?? 'oud-celeste',
+      image: '',
       sortOrder: String(categories.length + 1),
     });
     setCategoryModalOpen(true);
@@ -542,6 +657,7 @@ export default function AdminPanel({
       tagline: cat.tagline,
       description: cat.description,
       heroProductId: cat.heroProductId,
+      image: cat.image ?? '',
       sortOrder: String(cat.sortOrder),
     });
     setCategoryModalOpen(true);
@@ -550,6 +666,10 @@ export default function AdminPanel({
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!categoryForm.name.trim()) return;
+    if (categoryForm.image.trim() && !isSafeImageUrl(categoryForm.image)) {
+      notify('error', 'Category image must start with https://, http://, or /.');
+      return;
+    }
     setSavingCategory(true);
     try {
       const payload = {
@@ -558,11 +678,17 @@ export default function AdminPanel({
         tagline: categoryForm.tagline.trim(),
         description: categoryForm.description.trim(),
         heroProductId: categoryForm.heroProductId,
+        image: categoryForm.image.trim(),
         sortOrder: Number(categoryForm.sortOrder) || 1,
       };
       if (editingCategory) {
         const updated = await adminUpdateCategory(editingCategory.id, payload);
         setCategories((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+        // Reload products so renamed category labels sync immediately
+        if (updated.name !== editingCategory.name) {
+          const refreshedProducts = await adminListProducts().catch(() => null);
+          if (refreshedProducts) setProducts(refreshedProducts);
+        }
         notify('success', `Category "${updated.name}" updated.`);
       } else {
         const created = await adminCreateCategory(payload);
@@ -570,6 +696,7 @@ export default function AdminPanel({
         notify('success', `Category "${created.name}" created.`);
       }
       setCategoryModalOpen(false);
+      refreshMetrics();
       onStorefrontDataChanged();
     } catch (err) {
       if (err instanceof AdminApiError && err.status === 401) handleUnauthorized();
@@ -617,6 +744,7 @@ export default function AdminPanel({
     { id: 'customers', label: 'Customers', icon: Users },
     { id: 'content', label: 'Website Content', icon: FileText },
     { id: 'reviews', label: 'Reviews', icon: MessageSquare },
+    { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
   // Loading session screen
@@ -652,6 +780,20 @@ export default function AdminPanel({
               </p>
             </div>
           </div>
+
+          {(envPartial || envHashInvalid) && (
+            <div
+              role="alert"
+              className="bg-[#2a1d10] border border-[#efb75a]/50 rounded-lg px-3.5 py-2.5 text-xs text-[#f2bc61] flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {envPartial
+                  ? 'Environment configuration is incomplete. Please set both ADMIN_EMAIL and ADMIN_PASSWORD_HASH.'
+                  : 'ADMIN_PASSWORD_HASH format is invalid. Use scrypt$<salt_hex>$<128_hex_hash>.'}
+              </span>
+            </div>
+          )}
 
           {authError && (
             <div
@@ -861,9 +1003,21 @@ export default function AdminPanel({
             </h1>
           </div>
 
-          <div className="flex items-center gap-2.5 text-[11px] text-[#9e8f76]">
-            <ShieldCheck className="w-4 h-4 text-[#efb75a] shrink-0" />
-            <span className="hidden sm:inline">Protected Session</span>
+          <div className="flex items-center gap-3 text-[11px] text-[#9e8f76]">
+            <button
+              type="button"
+              disabled={loadingData}
+              onClick={() => void loadAllAdminData()}
+              aria-label="Refresh admin data"
+              className="px-2.5 py-1.5 rounded-lg bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] disabled:opacity-50 text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1.5 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#efb75a] shrink-0" />
+              <span className="hidden sm:inline">Protected Session</span>
+            </div>
           </div>
         </header>
 
@@ -888,16 +1042,47 @@ export default function AdminPanel({
 
         {/* Section Body */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+          {loadError && (
+            <div
+              role="alert"
+              className="bg-[#2a1210] border border-[#f02c24]/50 rounded-xl px-4 py-3 text-xs text-[#ffb4ab] flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{loadError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadAllAdminData()}
+                className="px-3 py-1 rounded bg-[#f02c24]/20 border border-[#f02c24]/50 hover:bg-[#f02c24]/30 text-white text-[11px] font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {loadingData && !metrics ? (
             <div className="py-20 flex flex-col items-center justify-center gap-3 text-[#efb75a]">
               <div className="w-8 h-8 rounded-full border-2 border-[#efb75a]/30 border-t-[#efb75a] animate-spin" />
               <p className="text-xs uppercase tracking-widest">Loading Store Data...</p>
             </div>
-          ) : section === 'dashboard' && metrics ? (
+          ) : section === 'dashboard' ? (
+            !metrics ? (
+              <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-10 text-center space-y-3">
+                <p className="text-sm text-[#c9bea9]">Dashboard metrics are currently unavailable.</p>
+                <button
+                  type="button"
+                  onClick={() => void loadAllAdminData()}
+                  className="bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] px-4 py-2 rounded-md text-xs font-semibold uppercase tracking-widest"
+                >
+                  Reload Dashboard
+                </button>
+              </div>
+            ) : (
             <div className="space-y-6">
               {/* KPI Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between gap-3">
                   <div>
                     <p className="text-[10px] uppercase tracking-widest text-[#9e8f76]">Total Products</p>
                     <p className="font-display text-3xl text-[#f5efe6] mt-1 tabular-nums">
@@ -907,52 +1092,67 @@ export default function AdminPanel({
                       {metrics.activeProducts} active · {metrics.lowStockProducts} low stock
                     </p>
                   </div>
-                  <div className="w-11 h-11 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a]">
+                  <div className="w-10 h-10 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a] shrink-0">
                     <Package className="w-5 h-5" />
                   </div>
                 </div>
 
-                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between">
+                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-widest text-[#9e8f76]">Total Categories</p>
+                    <p className="font-display text-3xl text-[#f5efe6] mt-1 tabular-nums">
+                      {metrics.totalCategories}
+                    </p>
+                    <p className="text-[11px] text-[#c9bea9] mt-1">
+                      Olfactory families
+                    </p>
+                  </div>
+                  <div className="w-10 h-10 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a] shrink-0">
+                    <FolderOpen className="w-5 h-5" />
+                  </div>
+                </div>
+
+                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between gap-3">
                   <div>
                     <p className="text-[10px] uppercase tracking-widest text-[#9e8f76]">Total Orders</p>
                     <p className="font-display text-3xl text-[#f5efe6] mt-1 tabular-nums">
                       {metrics.totalOrders}
                     </p>
                     <p className="text-[11px] text-[#c9bea9] mt-1">
-                      Live SQLite order archive
+                      Live SQLite archive
                     </p>
                   </div>
-                  <div className="w-11 h-11 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a]">
+                  <div className="w-10 h-10 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a] shrink-0">
                     <ShoppingBag className="w-5 h-5" />
                   </div>
                 </div>
 
-                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between">
+                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between gap-3">
                   <div>
                     <p className="text-[10px] uppercase tracking-widest text-[#9e8f76]">Total Customers</p>
                     <p className="font-display text-3xl text-[#f5efe6] mt-1 tabular-nums">
                       {metrics.totalCustomers}
                     </p>
                     <p className="text-[11px] text-[#c9bea9] mt-1">
-                      Registered private accounts
+                      Private accounts
                     </p>
                   </div>
-                  <div className="w-11 h-11 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a]">
+                  <div className="w-10 h-10 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a] shrink-0">
                     <Users className="w-5 h-5" />
                   </div>
                 </div>
 
-                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between">
+                <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex items-center justify-between gap-3">
                   <div>
                     <p className="text-[10px] uppercase tracking-widest text-[#9e8f76]">Total Revenue</p>
                     <p className="font-display text-3xl text-[#efb75a] mt-1 tabular-nums">
                       ${metrics.totalRevenueUsd.toLocaleString()}
                     </p>
                     <p className="text-[11px] text-[#c9bea9] mt-1">
-                      Excludes cancelled orders
+                      Excludes cancelled
                     </p>
                   </div>
-                  <div className="w-11 h-11 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a]">
+                  <div className="w-10 h-10 rounded-lg bg-[#1e1813] border border-[#2d251b] flex items-center justify-center text-[#efb75a] shrink-0">
                     <DollarSign className="w-5 h-5" />
                   </div>
                 </div>
@@ -1091,7 +1291,52 @@ export default function AdminPanel({
                   </div>
                 )}
               </div>
+
+              {/* Recent Admin Activity */}
+              <div className="bg-[#0d0a08] border border-[#26221d] rounded-xl overflow-hidden">
+                <div className="p-5 border-b border-[#26221d] flex items-center justify-between">
+                  <h2 className="font-display text-xl text-[#f5efe6] inline-flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-[#efb75a]" />
+                    <span>Recent Activity</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setSection('settings')}
+                    className="text-[11px] uppercase tracking-widest text-[#efb75a] hover:underline"
+                  >
+                    Full Log
+                  </button>
+                </div>
+                {metrics.recentActivity.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-[#9e8f76]">No admin activity logged yet.</p>
+                ) : (
+                  <ul className="divide-y divide-[#26221d]">
+                    {metrics.recentActivity.slice(0, 6).map((entry) => (
+                      <li
+                        key={entry.id}
+                        className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-[#150f0c]/60"
+                      >
+                        <div className="min-w-0 flex items-center gap-2.5">
+                          <span className="px-2 py-0.5 rounded bg-[#1e1813] border border-[#2d251b] text-[10px] uppercase tracking-wider text-[#efb75a] shrink-0">
+                            {entry.action}
+                          </span>
+                          <span className="text-[#f5efe6] font-medium truncate">{entry.target}</span>
+                          {entry.details && (
+                            <span className="text-[#9e8f76] hidden sm:inline truncate max-w-xs">
+                              — {entry.details}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-[#7c7162] tabular-nums whitespace-nowrap">
+                          {new Date(entry.createdAt).toLocaleString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
+            )
           ) : section === 'products' ? (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1202,6 +1447,55 @@ export default function AdminPanel({
                           <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
                             <button
                               type="button"
+                              disabled={togglingProductId === p.id}
+                              aria-label={p.isActive ? `Deactivate ${p.name}` : `Activate ${p.name}`}
+                              onClick={async () => {
+                                setTogglingProductId(p.id);
+                                try {
+                                  const updated = await adminUpdateProduct(p.id, {
+                                    isActive: !p.isActive,
+                                  });
+                                  setProducts((prev) =>
+                                    prev.map((item) => (item.id === updated.id ? updated : item))
+                                  );
+                                  refreshMetrics();
+                                  onStorefrontDataChanged();
+                                  notify(
+                                    'success',
+                                    updated.isActive
+                                      ? `${updated.name} is now active on the storefront.`
+                                      : `${updated.name} hidden from the storefront.`
+                                  );
+                                } catch (err) {
+                                  if (err instanceof AdminApiError && err.status === 401) {
+                                    handleUnauthorized();
+                                  } else {
+                                    notify(
+                                      'error',
+                                      err instanceof Error ? err.message : 'Could not toggle product visibility.'
+                                    );
+                                  }
+                                } finally {
+                                  setTogglingProductId(null);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] disabled:opacity-50 text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1"
+                            >
+                              {p.isActive ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {togglingProductId === p.id
+                                  ? 'Saving...'
+                                  : p.isActive
+                                  ? 'Deactivate'
+                                  : 'Activate'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditProduct(p)}
                               aria-label={`Edit ${p.name}`}
                               className="px-2.5 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1"
@@ -1220,6 +1514,12 @@ export default function AdminPanel({
                                   onConfirm: async () => {
                                     await adminDeleteProduct(p.id);
                                     setProducts((prev) => prev.filter((item) => item.id !== p.id));
+                                    const [cats, cnt] = await Promise.all([
+                                      adminListCategories().catch(() => null),
+                                      adminGetContent().catch(() => null),
+                                    ]);
+                                    if (cats) setCategories(cats);
+                                    if (cnt) setContent(cnt);
                                     refreshMetrics();
                                     onStorefrontDataChanged();
                                     notify('success', `"${p.name}" deleted.`);
@@ -1295,46 +1595,59 @@ export default function AdminPanel({
                 {categories.map((cat) => (
                   <div
                     key={cat.id}
-                    className="bg-[#0d0a08] border border-[#26221d] rounded-xl p-5 flex flex-col justify-between gap-4"
+                    className="bg-[#0d0a08] border border-[#26221d] rounded-xl overflow-hidden flex flex-col justify-between"
                   >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[10px] uppercase tracking-widest text-[#efb75a]">
-                        <span>House {cat.roman}</span>
-                        <span className="text-[#9e8f76]">Order #{cat.sortOrder}</span>
+                    {cat.image && isSafeImageUrl(cat.image) && (
+                      <div className="h-28 w-full bg-[#150f0c] border-b border-[#26221d] overflow-hidden">
+                        <img
+                          src={cat.image}
+                          alt={cat.name}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
                       </div>
-                      <h3 className="font-display text-xl text-[#f5efe6]">{cat.name}</h3>
-                      <p className="text-xs text-[#efb75a]/90">{cat.tagline}</p>
-                      <p className="text-xs text-[#c9bea9] leading-relaxed">{cat.description}</p>
-                    </div>
-                    <div className="flex items-center gap-2 pt-3 border-t border-[#26221d]">
-                      <button
-                        type="button"
-                        onClick={() => openEditCategory(cat)}
-                        className="px-3 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] text-[11px] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmDialog({
-                            title: 'Delete Category?',
-                            message: `Remove category "${cat.name}"? Existing products keep their label until reassigned.`,
-                            confirmLabel: 'Delete Category',
-                            onConfirm: async () => {
-                              await adminDeleteCategory(cat.id);
-                              setCategories((prev) => prev.filter((c) => c.id !== cat.id));
-                              onStorefrontDataChanged();
-                              notify('success', `Category "${cat.name}" deleted.`);
-                            },
-                          })
-                        }
-                        className="ml-auto px-3 py-1.5 rounded bg-[#2a1210] border border-[#f02c24]/40 hover:border-[#f02c24] text-[11px] text-[#ffb4ab] inline-flex items-center gap-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
+                    )}
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-[10px] uppercase tracking-widest text-[#efb75a]">
+                          <span>House {cat.roman}</span>
+                          <span className="text-[#9e8f76]">Order #{cat.sortOrder}</span>
+                        </div>
+                        <h3 className="font-display text-xl text-[#f5efe6]">{cat.name}</h3>
+                        <p className="text-xs text-[#efb75a]/90">{cat.tagline}</p>
+                        <p className="text-xs text-[#c9bea9] leading-relaxed">{cat.description}</p>
+                      </div>
+                      <div className="flex items-center gap-2 pt-3 border-t border-[#26221d]">
+                        <button
+                          type="button"
+                          onClick={() => openEditCategory(cat)}
+                          className="px-3 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] text-[11px] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDialog({
+                              title: 'Delete Category?',
+                              message: `Remove category "${cat.name}"? Existing products keep their label until reassigned.`,
+                              confirmLabel: 'Delete Category',
+                              onConfirm: async () => {
+                                await adminDeleteCategory(cat.id);
+                                setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+                                refreshMetrics();
+                                onStorefrontDataChanged();
+                                notify('success', `Category "${cat.name}" deleted.`);
+                              },
+                            })
+                          }
+                          className="ml-auto px-3 py-1.5 rounded bg-[#2a1210] border border-[#f02c24]/40 hover:border-[#f02c24] text-[11px] text-[#ffb4ab] inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1558,6 +1871,14 @@ export default function AdminPanel({
                           <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
                             <button
                               type="button"
+                              onClick={() => setHistoryCustomer(c)}
+                              className="px-2.5 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                              <span>History</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 setEditingCustomer(c);
                                 setCustomerEditName(c.name);
@@ -1568,24 +1889,36 @@ export default function AdminPanel({
                             </button>
                             <button
                               type="button"
+                              disabled={togglingCustomerId === c.id}
                               onClick={async () => {
-                                const updated = await adminUpdateCustomer(c.id, {
-                                  isDisabled: !c.isDisabled,
-                                });
-                                setCustomers((prev) =>
-                                  prev.map((row) => (row.id === updated.id ? updated : row))
-                                );
-                                notify(
-                                  'success',
-                                  updated.isDisabled
-                                    ? `${updated.name} suspended & active sessions revoked.`
-                                    : `${updated.name} reactivated.`
-                                );
+                                setTogglingCustomerId(c.id);
+                                try {
+                                  const updated = await adminUpdateCustomer(c.id, {
+                                    isDisabled: !c.isDisabled,
+                                  });
+                                  setCustomers((prev) =>
+                                    prev.map((row) => (row.id === updated.id ? updated : row))
+                                  );
+                                  notify(
+                                    'success',
+                                    updated.isDisabled
+                                      ? `${updated.name} suspended & active sessions revoked.`
+                                      : `${updated.name} reactivated.`
+                                  );
+                                } catch (err) {
+                                  if (err instanceof AdminApiError && err.status === 401) {
+                                    handleUnauthorized();
+                                  } else {
+                                    notify('error', err instanceof Error ? err.message : 'Could not update customer status.');
+                                  }
+                                } finally {
+                                  setTogglingCustomerId(null);
+                                }
                               }}
-                              className="px-2.5 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1"
+                              className="px-2.5 py-1.5 rounded bg-[#150f0c] border border-[#2d251b] hover:border-[#efb75a] disabled:opacity-50 text-[#c9bea9] hover:text-[#efb75a] inline-flex items-center gap-1"
                             >
                               {c.isDisabled ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
-                              <span>{c.isDisabled ? 'Enable' : 'Suspend'}</span>
+                              <span>{togglingCustomerId === c.id ? 'Saving...' : c.isDisabled ? 'Enable' : 'Suspend'}</span>
                             </button>
                             <button
                               type="button"
@@ -1654,32 +1987,76 @@ export default function AdminPanel({
               onSaveSection={async (sec, val) => {
                 const updated = await adminSaveContentSection(sec, val);
                 setContent(updated);
+                refreshMetrics();
                 onStorefrontDataChanged();
               }}
               onNotify={notify}
+              onUnauthorized={handleUnauthorized}
+              onMediaUploaded={handleMediaUploaded}
             />
-          ) : (
+          ) : section === 'reviews' ? (
             <AdminReviewsSection
               reviews={reviews}
               products={products}
               onCreateReview={async (payload) => {
                 const created = await adminCreateReview(payload);
                 setReviews((prev) => [created, ...prev]);
+                refreshMetrics();
                 onStorefrontDataChanged();
               }}
               onUpdateReview={async (id, payload) => {
                 const updated = await adminUpdateReview(id, payload);
                 setReviews((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+                refreshMetrics();
                 onStorefrontDataChanged();
               }}
               onDeleteReview={async (id) => {
                 await adminDeleteReview(id);
                 setReviews((prev) => prev.filter((r) => r.id !== id));
+                refreshMetrics();
                 onStorefrontDataChanged();
               }}
               onNotify={notify}
+              onUnauthorized={handleUnauthorized}
             />
-          )}
+          ) : section === 'settings' ? (
+            <AdminSettingsSection
+              adminUser={adminUser}
+              envConfigured={envConfigured}
+              envPartial={envPartial}
+              envHashInvalid={envHashInvalid}
+              content={content}
+              mediaItems={mediaItems}
+              activityLog={activityLog}
+              onUploadedMedia={handleMediaUploaded}
+              onDeleteMedia={(item) =>
+                setConfirmDialog({
+                  title: 'Delete Uploaded Image?',
+                  message: `Permanently delete "${item.filename}" (${item.url})? Any product, category, or banner referencing it will lose the image.`,
+                  confirmLabel: 'Delete Image',
+                  onConfirm: async () => {
+                    await adminDeleteMedia(item.id);
+                    setMediaItems((prev) => prev.filter((row) => row.id !== item.id));
+                    refreshMetrics();
+                    notify('success', `Image "${item.filename}" deleted.`);
+                  },
+                })
+              }
+              onRefreshActivity={async () => {
+                try {
+                  const latest = await adminListActivity();
+                  setActivityLog(latest);
+                } catch (err) {
+                  if (err instanceof AdminApiError && err.status === 401) handleUnauthorized();
+                  else notify('error', err instanceof Error ? err.message : 'Could not load activity log.');
+                }
+              }}
+              onOpenContent={() => setSection('content')}
+              onSignOut={() => void handleLogout()}
+              onNotify={notify}
+              onUnauthorized={handleUnauthorized}
+            />
+          ) : null}
         </main>
       </div>
 
@@ -1729,6 +2106,9 @@ export default function AdminPanel({
                   onChange={(e) => setProductForm({ ...productForm, family: e.target.value })}
                   className={INPUT_CLASS}
                 >
+                  {productForm.family && !categories.some((c) => c.name === productForm.family) && (
+                    <option value={productForm.family}>{productForm.family}</option>
+                  )}
                   {categories.map((cat) => (
                     <option key={cat.id} value={cat.name}>
                       {cat.name}
@@ -1816,18 +2196,38 @@ export default function AdminPanel({
                   className={INPUT_CLASS}
                 />
               </div>
+              <div>
+                <label className={LABEL_CLASS}>Release Year</label>
+                <input
+                  type="number"
+                  min={1900}
+                  max={2100}
+                  value={productForm.year}
+                  onChange={(e) => setProductForm({ ...productForm, year: e.target.value })}
+                  className={INPUT_CLASS}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLASS}>Maceration Days</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={2000}
+                  value={productForm.macerationDays}
+                  onChange={(e) => setProductForm({ ...productForm, macerationDays: e.target.value })}
+                  className={INPUT_CLASS}
+                />
+              </div>
             </div>
 
-            <div>
-              <label className={LABEL_CLASS}>Product Image URL</label>
-              <input
-                type="text"
-                value={productForm.image}
-                onChange={(e) => setProductForm({ ...productForm, image: e.target.value })}
-                placeholder="/assets/aistudio/... or https://..."
-                className={INPUT_CLASS}
-              />
-            </div>
+            <ImageUploadField
+              label="Product Image"
+              value={productForm.image}
+              onChange={(url) => setProductForm({ ...productForm, image: url })}
+              onNotify={notify}
+              onUnauthorized={handleUnauthorized}
+              onUploaded={handleMediaUploaded}
+            />
 
             <div>
               <label className={LABEL_CLASS}>Perfumer Description</label>
@@ -2016,6 +2416,14 @@ export default function AdminPanel({
                 />
               </div>
             </div>
+            <ImageUploadField
+              label="Category Image (Optional)"
+              value={categoryForm.image}
+              onChange={(url) => setCategoryForm({ ...categoryForm, image: url })}
+              onNotify={notify}
+              onUnauthorized={handleUnauthorized}
+              onUploaded={handleMediaUploaded}
+            />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -2066,6 +2474,12 @@ export default function AdminPanel({
               <p><span className="text-[#9e8f76]">City:</span> {activeOrder.city}</p>
               {activeOrder.address && (
                 <p><span className="text-[#9e8f76]">Address:</span> {activeOrder.address}</p>
+              )}
+              {activeOrder.postalCode && (
+                <p><span className="text-[#9e8f76]">Postal Code:</span> {activeOrder.postalCode}</p>
+              )}
+              {activeOrder.notes && (
+                <p><span className="text-[#9e8f76]">Client Notes:</span> {activeOrder.notes}</p>
               )}
               <p><span className="text-[#9e8f76]">Items:</span> {activeOrder.itemsSummary}</p>
               <p className="text-sm font-semibold text-[#efb75a] pt-1 border-t border-[#26221d]">
@@ -2133,15 +2547,38 @@ export default function AdminPanel({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              const updated = await adminUpdateCustomer(editingCustomer.id, {
-                name: customerEditName.trim(),
-              });
-              setCustomers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-              setEditingCustomer(null);
-              notify('success', 'Customer profile updated.');
+              if (!customerEditName.trim()) {
+                notify('error', 'Customer name cannot be empty.');
+                return;
+              }
+              setSavingCustomer(true);
+              try {
+                const updated = await adminUpdateCustomer(editingCustomer.id, {
+                  name: customerEditName.trim(),
+                });
+                setCustomers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+                setEditingCustomer(null);
+                notify('success', 'Customer profile updated.');
+              } catch (err) {
+                if (err instanceof AdminApiError && err.status === 401) {
+                  handleUnauthorized();
+                } else {
+                  notify('error', err instanceof Error ? err.message : 'Failed to update customer.');
+                }
+              } finally {
+                setSavingCustomer(false);
+              }
             }}
-            className="bg-[#0d0a08] border border-[#2d251b] rounded-xl max-w-md w-full p-6 space-y-4"
+            className="bg-[#0d0a08] border border-[#2d251b] rounded-xl max-w-md w-full p-6 space-y-4 relative"
           >
+            <button
+              type="button"
+              onClick={() => setEditingCustomer(null)}
+              aria-label="Close modal"
+              className="absolute top-4 right-4 text-[#9e8f76] hover:text-[#efb75a]"
+            >
+              <X className="w-5 h-5" />
+            </button>
             <h3 className="font-display text-xl text-[#f5efe6]">Edit Customer</h3>
             <p className="text-xs text-[#9e8f76]">{editingCustomer.email}</p>
             <div>
@@ -2157,19 +2594,111 @@ export default function AdminPanel({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={savingCustomer}
                 onClick={() => setEditingCustomer(null)}
-                className="px-4 py-2 text-xs text-[#9e8f76]"
+                className="px-4 py-2 text-xs text-[#9e8f76] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] px-5 py-2 rounded-md text-xs font-semibold uppercase tracking-widest"
+                disabled={savingCustomer}
+                className="bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] disabled:opacity-60 px-5 py-2 rounded-md text-xs font-semibold uppercase tracking-widest"
               >
-                Save
+                {savingCustomer ? 'Saving...' : 'Save'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Customer Order History Drawer */}
+      {historyCustomer && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-end">
+          <div className="bg-[#0d0a08] border-l border-[#2d251b] w-full max-w-md h-full p-6 overflow-y-auto space-y-5 relative">
+            <button
+              type="button"
+              onClick={() => setHistoryCustomer(null)}
+              aria-label="Close customer order history"
+              className="absolute top-5 right-5 text-[#9e8f76] hover:text-[#efb75a]"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div>
+              <p className="text-[10px] uppercase tracking-widest text-[#efb75a]">Collector Order History</p>
+              <h3 className="font-display text-2xl text-[#f5efe6] mt-0.5">{historyCustomer.name}</h3>
+              <p className="text-xs text-[#9e8f76]">{historyCustomer.email}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3">
+                <p className="text-[10px] uppercase tracking-wider text-[#9e8f76]">Total Orders</p>
+                <p className="font-display text-2xl text-[#f5efe6] tabular-nums mt-0.5">
+                  {historyCustomer.orderCount}
+                </p>
+              </div>
+              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-3">
+                <p className="text-[10px] uppercase tracking-wider text-[#9e8f76]">Lifetime Spend</p>
+                <p className="font-display text-2xl text-[#efb75a] tabular-nums mt-0.5">
+                  ${Number(historyCustomer.totalSpentUsd).toLocaleString()}
+                </p>
+              </div>
+            </div>
+
+            {(() => {
+              const customerOrders = orders.filter(
+                (o) =>
+                  o.userId === historyCustomer.id ||
+                  (o.customerEmail &&
+                    o.customerEmail.toLowerCase() === historyCustomer.email.toLowerCase())
+              );
+              if (customerOrders.length === 0) {
+                return (
+                  <div className="bg-[#150f0c] border border-dashed border-[#2d251b] rounded-lg p-8 text-center text-xs text-[#9e8f76]">
+                    No orders found for this customer account yet.
+                  </div>
+                );
+              }
+              return (
+                <div className="space-y-3">
+                  {customerOrders.map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="bg-[#150f0c] border border-[#26221d] rounded-lg p-4 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#efb75a] tabular-nums">
+                          #{ord.orderNumber}
+                        </span>
+                        <span className="text-[10px] text-[#9e8f76]">{ord.date}</span>
+                      </div>
+                      <p className="text-[#c9bea9] leading-relaxed">{ord.itemsSummary}</p>
+                      <div className="flex items-center justify-between pt-2 border-t border-[#26221d]">
+                        <div>
+                          <span className="font-semibold text-[#f5efe6] tabular-nums">
+                            ${Number(ord.totalUsd).toLocaleString()}
+                          </span>
+                          <span className="ml-2 text-[10px] text-[#9e8f76]">
+                            {ord.paymentStatus || 'Pending'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHistoryCustomer(null);
+                            setSection('orders');
+                            openOrderDetail(ord);
+                          }}
+                          className="text-[11px] text-[#efb75a] hover:underline font-medium"
+                        >
+                          Manage Order
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 
@@ -2197,7 +2726,11 @@ export default function AdminPanel({
                     await confirmDialog.onConfirm();
                     setConfirmDialog(null);
                   } catch (err) {
-                    notify('error', err instanceof Error ? err.message : 'Action failed.');
+                    if (err instanceof AdminApiError && err.status === 401) {
+                      handleUnauthorized();
+                    } else {
+                      notify('error', err instanceof Error ? err.message : 'Action failed.');
+                    }
                   } finally {
                     setConfirmBusy(false);
                   }

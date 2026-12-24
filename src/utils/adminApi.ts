@@ -11,6 +11,8 @@ export interface AdminAuthState {
   token?: string;
   envConfigured: boolean;
   setupRequired: boolean;
+  envPartial?: boolean;
+  envHashInvalid?: boolean;
 }
 
 export interface ManagedProduct extends Fragrance {
@@ -57,14 +59,34 @@ export interface ManagedReview extends ClientReview {
   createdAt: number;
 }
 
+export interface AdminActivityEntry {
+  id: number;
+  adminEmail: string;
+  action: string;
+  target: string;
+  details: string;
+  createdAt: number;
+}
+
+export interface UploadedMediaItem {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+  createdAt: number;
+}
+
 export interface AdminDashboardMetrics {
   totalProducts: number;
   activeProducts: number;
   lowStockProducts: number;
+  totalCategories: number;
   totalOrders: number;
   totalCustomers: number;
   totalRevenueUsd: number;
   recentOrders: ManagedOrder[];
+  recentActivity: AdminActivityEntry[];
   ordersByStatus: Array<{ status: string; count: number }>;
   revenueByCategory: Array<{ category: string; count: number }>;
   salesOverview: Array<{ label: string; revenueUsd: number; orders: number }>;
@@ -365,4 +387,46 @@ export async function adminSaveContentSection(
     }
   );
   return res.content;
+}
+
+export async function adminListMedia(): Promise<UploadedMediaItem[]> {
+  const res = await adminRequest<{ items: UploadedMediaItem[] }>('/api/admin/media');
+  return res.items;
+}
+
+export async function adminUploadImage(file: File): Promise<UploadedMediaItem> {
+  const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+  if (!allowed.includes(file.type.toLowerCase())) {
+    throw new Error('Only PNG, JPEG, and WebP images are supported.');
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    throw new Error('Image file must be 2 MB or smaller.');
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const res = await adminRequest<{ item: UploadedMediaItem }>('/api/admin/media', {
+    method: 'POST',
+    body: JSON.stringify({
+      filename: file.name,
+      mimeType: file.type,
+      dataBase64: dataUrl,
+    }),
+  });
+  return res.item;
+}
+
+export async function adminDeleteMedia(id: string): Promise<void> {
+  await adminRequest<{ ok: boolean }>(`/api/admin/media/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function adminListActivity(): Promise<AdminActivityEntry[]> {
+  const res = await adminRequest<{ activity: AdminActivityEntry[] }>('/api/admin/activity');
+  return res.activity;
 }

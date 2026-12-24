@@ -40,7 +40,6 @@ import {
   type AuthUser,
   ApiError,
   apiLogin,
-  apiRegister,
 } from '../utils/apiClient';
 
 export interface BagItem {
@@ -1714,8 +1713,6 @@ export function ClientVaultModal({
   onClose: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<'auth' | 'vault'>('auth');
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPassword, setFormPassword] = useState('');
   const [authError, setAuthError] = useState('');
@@ -1742,20 +1739,16 @@ export function ClientVaultModal({
       setAuthError('Please enter a valid email address.');
       return;
     }
-    if (formPassword.length < 6) {
-      setAuthError('Passcode must be at least 6 characters.');
+    if (!formPassword) {
+      setAuthError('Please enter your password.');
       return;
     }
 
     setSubmittingAuth(true);
     try {
-      const result =
-        authMode === 'register'
-          ? await apiRegister(formName.trim(), trimmedEmail, formPassword)
-          : await apiLogin(trimmedEmail, formPassword);
+      const result = await apiLogin(trimmedEmail, formPassword);
 
       await onAuthSuccess(result.user, result.token);
-      setFormName('');
       setFormEmail('');
       setFormPassword('');
       setActiveTab('auth');
@@ -1789,66 +1782,52 @@ export function ClientVaultModal({
       aria-modal="true"
       aria-label="Client Vault & Order Tracking"
     >
-      <div className="bg-[#080704] border border-[#2d251b] rounded-xl max-w-xl w-full p-6 sm:p-8 shadow-2xl relative space-y-6">
+      <div className="bg-[#080704] border border-[#2d251b] rounded-xl max-w-md w-full p-6 sm:p-8 shadow-2xl relative space-y-6">
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close Client Vault"
+          aria-label="Close Sign In"
           className="absolute top-5 right-5 p-2 text-[#9e8f76] hover:text-[#efb75a]"
         >
           <X className="w-5 h-5" />
         </button>
 
         <div>
-          <span className="text-[10px] uppercase tracking-[0.25em] text-[#efb75a] font-semibold">
-            Connoisseur Dossier
-          </span>
-          <h2 className="font-display text-2xl text-[#f5efe6] mt-1">
-            Bespoke Vault &amp; Account
+          <h2 className="font-display text-2xl text-[#f5efe6]">
+            {isSignedIn ? 'Bespoke Vault & Account' : 'Sign In'}
           </h2>
         </div>
 
-        <div className="flex items-center gap-2 border-b border-[#26221d] pb-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('auth')}
-            className={`px-4 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
-              activeTab === 'auth'
-                ? 'bg-[#efb75a] text-[#150f08]'
-                : 'bg-[#150f0c] border border-[#26221d] text-[#c9bea9] hover:text-[#efb75a]'
-            }`}
-          >
-            {isSignedIn ? 'Client Profile' : 'Login / Register'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('vault')}
-            className={`px-4 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
-              activeTab === 'vault'
-                ? 'bg-[#efb75a] text-[#150f08]'
-                : 'bg-[#150f0c] border border-[#26221d] text-[#c9bea9] hover:text-[#efb75a]'
-            }`}
-          >
-            Orders ({orders.length})
-          </button>
-        </div>
+        {isSignedIn && (
+          <div className="flex items-center gap-2 border-b border-[#26221d] pb-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('auth')}
+              className={`px-4 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
+                activeTab === 'auth'
+                  ? 'bg-[#efb75a] text-[#150f08]'
+                  : 'bg-[#150f0c] border border-[#26221d] text-[#c9bea9] hover:text-[#efb75a]'
+              }`}
+            >
+              Client Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('vault')}
+              className={`px-4 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
+                activeTab === 'vault'
+                  ? 'bg-[#efb75a] text-[#150f08]'
+                  : 'bg-[#150f0c] border border-[#26221d] text-[#c9bea9] hover:text-[#efb75a]'
+              }`}
+            >
+              Orders ({orders.length})
+            </button>
+          </div>
+        )}
 
-        {activeTab === 'vault' ? (
+        {isSignedIn && activeTab === 'vault' ? (
           <div className="space-y-3 max-h-80 overflow-y-auto">
-            {!isSignedIn ? (
-              <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-6 text-center space-y-3">
-                <p className="text-xs text-[#c9bea9] leading-relaxed">
-                  Sign in to view your private order archive and protect your personal shopping bag.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('auth')}
-                  className="bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] px-4 py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors"
-                >
-                  Sign In / Register
-                </button>
-              </div>
-            ) : orders.length === 0 ? (
+            {orders.length === 0 ? (
               <div className="bg-[#150f0c] border border-[#26221d] rounded-lg p-6 text-center">
                 <p className="text-xs text-[#9e8f76]">
                   No orders recorded in {authUser?.name}&apos;s private dossier yet.
@@ -1900,37 +1879,6 @@ export function ClientVaultModal({
           </div>
         ) : (
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <div className="grid grid-cols-2 gap-2 bg-[#150f0c] p-1 rounded-lg border border-[#26221d]">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setAuthError('');
-                }}
-                className={`py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors ${
-                  authMode === 'login'
-                    ? 'bg-[#efb75a] text-[#150f08]'
-                    : 'text-[#c9bea9] hover:text-[#efb75a]'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('register');
-                  setAuthError('');
-                }}
-                className={`py-2 text-[10px] font-semibold uppercase tracking-widest rounded-md transition-colors ${
-                  authMode === 'register'
-                    ? 'bg-[#efb75a] text-[#150f08]'
-                    : 'text-[#c9bea9] hover:text-[#efb75a]'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
-
             {authError && (
               <div
                 role="alert"
@@ -1941,22 +1889,6 @@ export function ClientVaultModal({
               </div>
             )}
 
-            {authMode === 'register' && (
-              <div className="space-y-1.5">
-                <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                  Full Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Camille Laurent"
-                  className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
-                />
-              </div>
-            )}
-
             <div className="space-y-1.5">
               <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
                 Email Address
@@ -1964,24 +1896,25 @@ export function ClientVaultModal({
               <input
                 type="email"
                 required
+                autoComplete="username"
                 value={formEmail}
                 onChange={(e) => setFormEmail(e.target.value)}
-                placeholder="client@example.com"
+                placeholder="email@example.com"
                 className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
               />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-[10px] uppercase tracking-widest text-[#9e8f76] block">
-                Passcode (Min 6 Characters)
+                Password
               </label>
               <input
                 type="password"
                 required
-                minLength={6}
+                autoComplete="current-password"
                 value={formPassword}
                 onChange={(e) => setFormPassword(e.target.value)}
-                placeholder="Enter vault passcode"
+                placeholder="Enter password"
                 className="w-full bg-[#150f0c] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3.5 py-2.5 text-sm text-[#f5efe6] rounded-md"
               />
             </div>
@@ -1991,13 +1924,7 @@ export function ClientVaultModal({
               disabled={submittingAuth}
               className="w-full bg-[#efb75a] text-[#150f08] hover:bg-[#f2bc61] disabled:opacity-60 py-3 text-xs font-semibold uppercase tracking-widest rounded-md transition-colors"
             >
-              {submittingAuth
-                ? authMode === 'register'
-                  ? 'Creating Private Account...'
-                  : 'Signing In...'
-                : authMode === 'register'
-                ? 'Create Private Account'
-                : 'Sign In to My Bag'}
+              {submittingAuth ? 'Signing In...' : 'Sign In'}
             </button>
           </form>
         )}

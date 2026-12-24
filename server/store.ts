@@ -101,14 +101,34 @@ export interface ManagedCustomer {
   createdAt: number;
 }
 
+export interface AdminActivityEntry {
+  id: number;
+  adminEmail: string;
+  action: string;
+  target: string;
+  details: string;
+  createdAt: number;
+}
+
+export interface UploadedImageMeta {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+  createdAt: number;
+}
+
 export interface AdminDashboardMetrics {
   totalProducts: number;
   activeProducts: number;
   lowStockProducts: number;
+  totalCategories: number;
   totalOrders: number;
   totalCustomers: number;
   totalRevenueUsd: number;
   recentOrders: ServerOrderRecord[];
+  recentActivity: AdminActivityEntry[];
   ordersByStatus: Array<{ status: string; count: number }>;
   revenueByCategory: Array<{ category: string; count: number }>;
   salesOverview: Array<{ label: string; revenueUsd: number; orders: number }>;
@@ -266,6 +286,26 @@ db.exec(`
     value_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS uploaded_images (
+    id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    data_base64 TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS admin_activity_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admin_email TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_admin_activity_created_at ON admin_activity_log(created_at DESC);
 `);
 
 function ensureColumn(table: string, column: string, definition: string): void {
@@ -277,6 +317,7 @@ function ensureColumn(table: string, column: string, definition: string): void {
 
 // Idempotent column migrations for existing databases
 ensureColumn('users', 'is_disabled', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('categories', 'image', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('orders', 'payment_status', "TEXT NOT NULL DEFAULT 'Pending'");
 ensureColumn('orders', 'customer_email', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('orders', 'customer_phone', "TEXT NOT NULL DEFAULT ''");
@@ -386,13 +427,21 @@ export function hashPassword(password: string): string {
   return `scrypt$${salt}$${derived}`;
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
+function isValidScryptHash(storedHash: string): boolean {
   const delimiter = storedHash.includes('$') ? '$' : storedHash.includes(':') ? ':' : null;
   if (!delimiter) return false;
   const parts = storedHash.split(delimiter);
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, hashHex] = parts;
   if (!salt || !hashHex) return false;
+  if (!/^[0-9a-fA-F]{128}$/.test(hashHex)) return false;
+  return true;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  if (!isValidScryptHash(storedHash)) return false;
+  const delimiter = storedHash.includes('$') ? '$' : ':';
+  const [, salt, hashHex] = storedHash.split(delimiter);
   try {
     const derived = crypto.scryptSync(password, salt, 64);
     const expected = Buffer.from(hashHex, 'hex');
@@ -720,8 +769,63 @@ export function updateProduct(
 }
 
 export function deleteProduct(id: string): boolean {
-  const res = db.prepare('DELETE FROM products WHERE id = ?').run(id);
-  return Number(res.changes) > 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const res = db.prepare('DELETE FROM products WHERE id = ?').run(id);
+    if (Number(res.changes) === 0) {
+      db.exec('COMMIT');
+      return false;
+    }
+
+    const fallback = db
+      .prepare('SELECT id FROM products ORDER BY is_active DESC, sort_order ASC LIMIT 1')
+      .get() as { id: string } | undefined;
+    const fallbackId = fallback?.id ?? '';
+
+    // Keep category hero references pointing to a valid product
+    if (fallbackId) {
+      db.prepare('UPDATE categories SET hero_product_id = ?, updated_at = ? WHERE hero_product_id = ?').run(
+        fallbackId,
+        Date.now(),
+        id
+      );
+    }
+
+    // Prune deleted product ID from site_content bestSellerIds and promoBanners
+    const bestRow = db
+      .prepare("SELECT value_json FROM site_content WHERE key = 'bestSellerIds'")
+      .get() as { value_json: string } | undefined;
+    if (bestRow) {
+      const parsed = safeJsonParse<unknown>(bestRow.value_json, []);
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter((item): item is string => typeof item === 'string' && item !== id);
+        if (filtered.length !== parsed.length) {
+          db.prepare(
+            "INSERT OR REPLACE INTO site_content (key, value_json, updated_at) VALUES ('bestSellerIds', ?, ?)"
+          ).run(JSON.stringify(filtered), Date.now());
+        }
+      }
+    }
+
+    const promoRow = db
+      .prepare("SELECT value_json FROM site_content WHERE key = 'promoBanners'")
+      .get() as { value_json: string } | undefined;
+    if (promoRow && fallbackId) {
+      const parsed = safeJsonParse<Record<string, unknown>>(promoRow.value_json, {});
+      if (parsed && parsed.leftProductId === id) {
+        parsed.leftProductId = fallbackId;
+        db.prepare(
+          "INSERT OR REPLACE INTO site_content (key, value_json, updated_at) VALUES ('promoBanners', ?, ?)"
+        ).run(JSON.stringify(parsed), Date.now());
+      }
+    }
+
+    db.exec('COMMIT');
+    return true;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -735,6 +839,7 @@ interface CategoryRow {
   tagline: string;
   description: string;
   hero_product_id: string;
+  image: string;
   sort_order: number;
 }
 
@@ -746,13 +851,14 @@ function rowToCategory(r: CategoryRow): StorefrontCategory {
     tagline: r.tagline,
     description: r.description,
     heroProductId: r.hero_product_id,
+    image: r.image || undefined,
     sortOrder: r.sort_order,
   };
 }
 
 export function listCategories(): StorefrontCategory[] {
   const rows = db
-    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, sort_order FROM categories ORDER BY sort_order ASC, name ASC')
+    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, image, sort_order FROM categories ORDER BY sort_order ASC, name ASC')
     .all() as unknown as CategoryRow[];
   return rows.map(rowToCategory);
 }
@@ -763,6 +869,7 @@ export function createCategory(input: {
   tagline?: string;
   description?: string;
   heroProductId?: string;
+  image?: string;
   sortOrder?: number;
 }): StorefrontCategory {
   const cleanName = input.name.trim().slice(0, 60);
@@ -780,10 +887,11 @@ export function createCategory(input: {
   const maxSort = (
     db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM categories').get() as { m: number }
   ).m;
+  const safeImage = input.image && isSafeImageUrl(input.image) ? input.image.trim() : '';
 
   db.prepare(`
-    INSERT INTO categories (id, name, roman, tagline, description, hero_product_id, sort_order, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO categories (id, name, roman, tagline, description, hero_product_id, image, sort_order, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     finalId,
     cleanName,
@@ -791,13 +899,14 @@ export function createCategory(input: {
     (input.tagline ?? '').trim().slice(0, 140),
     (input.description ?? '').trim().slice(0, 500),
     (input.heroProductId ?? 'oud-celeste').trim().slice(0, 64),
+    safeImage,
     Number.isFinite(input.sortOrder) ? Number(input.sortOrder) : maxSort + 1,
     now,
     now
   );
 
   const row = db
-    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, sort_order FROM categories WHERE id = ?')
+    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, image, sort_order FROM categories WHERE id = ?')
     .get(finalId) as unknown as CategoryRow;
   return rowToCategory(row);
 }
@@ -810,11 +919,12 @@ export function updateCategory(
     tagline: string;
     description: string;
     heroProductId: string;
+    image: string;
     sortOrder: number;
   }>
 ): StorefrontCategory | null {
   const existing = db
-    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, sort_order FROM categories WHERE id = ?')
+    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, image, sort_order FROM categories WHERE id = ?')
     .get(id) as unknown as CategoryRow | undefined;
   if (!existing) return null;
 
@@ -830,28 +940,55 @@ export function updateCategory(
     if (dup) throw new Error('CATEGORY_EXISTS');
   }
 
-  db.prepare(`
-    UPDATE categories SET name = ?, roman = ?, tagline = ?, description = ?, hero_product_id = ?, sort_order = ?, updated_at = ?
-    WHERE id = ?
-  `).run(
-    nextName,
-    typeof patch.roman === 'string' ? patch.roman.trim().slice(0, 10) : existing.roman,
-    typeof patch.tagline === 'string' ? patch.tagline.trim().slice(0, 140) : existing.tagline,
-    typeof patch.description === 'string'
-      ? patch.description.trim().slice(0, 500)
-      : existing.description,
-    typeof patch.heroProductId === 'string' && patch.heroProductId.trim()
-      ? patch.heroProductId.trim().slice(0, 64)
-      : existing.hero_product_id,
-    patch.sortOrder !== undefined && Number.isFinite(patch.sortOrder)
-      ? Math.floor(patch.sortOrder)
-      : existing.sort_order,
-    Date.now(),
-    id
-  );
+  const nextImage =
+    typeof patch.image === 'string'
+      ? patch.image.trim() === ''
+        ? ''
+        : isSafeImageUrl(patch.image)
+        ? patch.image.trim()
+        : existing.image
+      : existing.image;
+
+  const now = Date.now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare(`
+      UPDATE categories SET name = ?, roman = ?, tagline = ?, description = ?, hero_product_id = ?, image = ?, sort_order = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      nextName,
+      typeof patch.roman === 'string' ? patch.roman.trim().slice(0, 10) : existing.roman,
+      typeof patch.tagline === 'string' ? patch.tagline.trim().slice(0, 140) : existing.tagline,
+      typeof patch.description === 'string'
+        ? patch.description.trim().slice(0, 500)
+        : existing.description,
+      typeof patch.heroProductId === 'string' && patch.heroProductId.trim()
+        ? patch.heroProductId.trim().slice(0, 64)
+        : existing.hero_product_id,
+      nextImage,
+      patch.sortOrder !== undefined && Number.isFinite(patch.sortOrder)
+        ? Math.floor(patch.sortOrder)
+        : existing.sort_order,
+      now,
+      id
+    );
+
+    if (nextName !== existing.name) {
+      db.prepare('UPDATE products SET family = ?, updated_at = ? WHERE LOWER(family) = LOWER(?)').run(
+        nextName,
+        now,
+        existing.name
+      );
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 
   const row = db
-    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, sort_order FROM categories WHERE id = ?')
+    .prepare('SELECT id, name, roman, tagline, description, hero_product_id, image, sort_order FROM categories WHERE id = ?')
     .get(id) as unknown as CategoryRow;
   return rowToCategory(row);
 }
@@ -1059,11 +1196,25 @@ export function updateSiteContentSection(
 /* Admin Authentication & Sessions                                            */
 /* -------------------------------------------------------------------------- */
 
-function getEnvAdminCredentials(): { email: string; passwordHash: string } | null {
+function getEnvAdminStatus(): {
+  creds: { email: string; passwordHash: string } | null;
+  envPartial: boolean;
+  envHashInvalid: boolean;
+} {
   const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const passwordHash = (process.env.ADMIN_PASSWORD_HASH || '').trim();
-  if (!email || !passwordHash) return null;
-  return { email, passwordHash };
+  if (!email && !passwordHash) {
+    return { creds: null, envPartial: false, envHashInvalid: false };
+  }
+  if (!email || !passwordHash) {
+    return { creds: null, envPartial: true, envHashInvalid: false };
+  }
+  const envHashInvalid = !isValidScryptHash(passwordHash);
+  return { creds: { email, passwordHash }, envPartial: false, envHashInvalid };
+}
+
+function getEnvAdminCredentials(): { email: string; passwordHash: string } | null {
+  return getEnvAdminStatus().creds;
 }
 
 function getClaimedAdminCredentials(): { email: string; passwordHash: string } | null {
@@ -1080,13 +1231,33 @@ function getClaimedAdminCredentials(): { email: string; passwordHash: string } |
 export function getAdminAuthStatus(): {
   envConfigured: boolean;
   setupRequired: boolean;
+  envPartial: boolean;
+  envHashInvalid: boolean;
 } {
-  const envCreds = getEnvAdminCredentials();
-  if (envCreds) {
-    return { envConfigured: true, setupRequired: false };
+  const env = getEnvAdminStatus();
+  if (env.creds) {
+    return {
+      envConfigured: true,
+      setupRequired: false,
+      envPartial: false,
+      envHashInvalid: env.envHashInvalid,
+    };
+  }
+  if (env.envPartial) {
+    return {
+      envConfigured: false,
+      setupRequired: false,
+      envPartial: true,
+      envHashInvalid: false,
+    };
   }
   const claimed = getClaimedAdminCredentials();
-  return { envConfigured: false, setupRequired: !claimed };
+  return {
+    envConfigured: false,
+    setupRequired: !claimed,
+    envPartial: false,
+    envHashInvalid: false,
+  };
 }
 
 export function setupInitialAdmin(
@@ -1094,7 +1265,7 @@ export function setupInitialAdmin(
   password: string
 ): { email: string; token: string } {
   const status = getAdminAuthStatus();
-  if (status.envConfigured || !status.setupRequired) {
+  if (status.envConfigured || status.envPartial || !status.setupRequired) {
     throw new Error('ADMIN_ALREADY_CONFIGURED');
   }
 
@@ -1806,13 +1977,186 @@ export function recordUserOrderAndDeductCart(
 }
 
 /* -------------------------------------------------------------------------- */
+/* Uploaded Media & Admin Activity Log                                        */
+/* -------------------------------------------------------------------------- */
+
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
+
+function detectSafeImageMime(buf: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  if (buf.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function saveUploadedImage(input: {
+  filename: string;
+  declaredMimeType: string;
+  dataBase64: string;
+}): UploadedImageMeta {
+  const cleanName = (input.filename || 'image')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 80) || 'image';
+
+  const allowedDeclared = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+  const declared = (input.declaredMimeType || '').toLowerCase();
+  if (!allowedDeclared.has(declared)) {
+    throw new Error('INVALID_IMAGE_TYPE');
+  }
+
+  const rawBase64 = input.dataBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
+  if (!rawBase64 || !/^[A-Za-z0-9+/=]+$/.test(rawBase64)) {
+    throw new Error('INVALID_IMAGE_DATA');
+  }
+
+  const buf = Buffer.from(rawBase64, 'base64');
+  if (buf.length === 0 || buf.length > MAX_UPLOAD_BYTES) {
+    throw new Error('INVALID_IMAGE_SIZE');
+  }
+
+  const detectedMime = detectSafeImageMime(buf);
+  if (!detectedMime) {
+    throw new Error('INVALID_IMAGE_TYPE');
+  }
+
+  const id = `img_${crypto.randomUUID().replace(/-/g, '')}`;
+  const now = Date.now();
+  db.prepare(
+    'INSERT INTO uploaded_images (id, filename, mime_type, size_bytes, data_base64, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(id, cleanName, detectedMime, buf.length, buf.toString('base64'), now);
+
+  return {
+    id,
+    filename: cleanName,
+    mimeType: detectedMime,
+    sizeBytes: buf.length,
+    url: `/api/media/${id}`,
+    createdAt: now,
+  };
+}
+
+export function listUploadedImages(): UploadedImageMeta[] {
+  const rows = db
+    .prepare(
+      'SELECT id, filename, mime_type, size_bytes, created_at FROM uploaded_images ORDER BY created_at DESC'
+    )
+    .all() as Array<{
+      id: string;
+      filename: string;
+      mime_type: string;
+      size_bytes: number;
+      created_at: number;
+    }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    filename: r.filename,
+    mimeType: r.mime_type,
+    sizeBytes: r.size_bytes,
+    url: `/api/media/${r.id}`,
+    createdAt: r.created_at,
+  }));
+}
+
+export function getUploadedImageData(
+  id: string
+): { mimeType: string; buffer: Buffer } | null {
+  if (!/^img_[a-f0-9]{32}$/.test(id)) return null;
+  const row = db
+    .prepare('SELECT mime_type, data_base64 FROM uploaded_images WHERE id = ?')
+    .get(id) as { mime_type: string; data_base64: string } | undefined;
+  if (!row) return null;
+  return {
+    mimeType: row.mime_type,
+    buffer: Buffer.from(row.data_base64, 'base64'),
+  };
+}
+
+export function deleteUploadedImage(id: string): boolean {
+  if (!/^img_[a-f0-9]{32}$/.test(id)) return false;
+  const res = db.prepare('DELETE FROM uploaded_images WHERE id = ?').run(id);
+  return Number(res.changes) > 0;
+}
+
+export function logAdminActivity(
+  adminEmail: string,
+  action: string,
+  target: string,
+  details = ''
+): void {
+  const now = Date.now();
+  db.prepare(
+    'INSERT INTO admin_activity_log (admin_email, action, target, details, created_at) VALUES (?, ?, ?, ?, ?)'
+  ).run(
+    adminEmail.trim().slice(0, 120),
+    action.trim().slice(0, 80),
+    target.trim().slice(0, 140),
+    details.trim().slice(0, 240),
+    now
+  );
+  // Keep latest 250 activity entries
+  db.prepare(
+    'DELETE FROM admin_activity_log WHERE id NOT IN (SELECT id FROM admin_activity_log ORDER BY created_at DESC, id DESC LIMIT 250)'
+  ).run();
+}
+
+export function listAdminActivity(limit = 40): AdminActivityEntry[] {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(limit) || 40)));
+  const rows = db
+    .prepare(
+      'SELECT id, admin_email, action, target, details, created_at FROM admin_activity_log ORDER BY created_at DESC, id DESC LIMIT ?'
+    )
+    .all(safeLimit) as Array<{
+      id: number;
+      admin_email: string;
+      action: string;
+      target: string;
+      details: string;
+      created_at: number;
+    }>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    adminEmail: r.admin_email,
+    action: r.action,
+    target: r.target,
+    details: r.details,
+    createdAt: r.created_at,
+  }));
+}
+
+/* -------------------------------------------------------------------------- */
 /* Admin Dashboard Aggregates                                                 */
 /* -------------------------------------------------------------------------- */
 
 export function getAdminDashboardMetrics(): AdminDashboardMetrics {
   const products = listProducts(true);
+  const categories = listCategories();
   const orders = listAllOrdersAdmin();
   const customers = listCustomersAdmin();
+  const recentActivity = listAdminActivity(10);
 
   const totalRevenueUsd = orders
     .filter((o) => !o.status.toLowerCase().includes('cancel'))
@@ -1854,10 +2198,12 @@ export function getAdminDashboardMetrics(): AdminDashboardMetrics {
     totalProducts: products.length,
     activeProducts: products.filter((p) => p.isActive).length,
     lowStockProducts: products.filter((p) => p.stock <= 5).length,
+    totalCategories: categories.length,
     totalOrders: orders.length,
     totalCustomers: customers.length,
     totalRevenueUsd,
     recentOrders: orders.slice(0, 6),
+    recentActivity,
     ordersByStatus: Array.from(statusMap.entries()).map(([status, count]) => ({ status, count })),
     revenueByCategory: Array.from(categoryMap.entries()).map(([category, count]) => ({
       category,
