@@ -118,12 +118,19 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const DISCOVERY_TRIO_PRICE_USD = 65;
 
-const dataDir = path.resolve(process.cwd(), '.data');
+const explicitDbPath = process.env.AURA_DB_PATH?.trim();
+const dataDir = explicitDbPath
+  ? path.dirname(path.resolve(explicitDbPath))
+  : process.env.VERCEL
+  ? path.join('/tmp', 'aura-noir-data')
+  : path.resolve(process.cwd(), '.data');
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-const dbPath = path.join(dataDir, 'aura-noir.sqlite');
+const dbPath = explicitDbPath
+  ? path.resolve(explicitDbPath)
+  : path.join(dataDir, 'aura-noir.sqlite');
 const db = new DatabaseSync(dbPath);
 
 db.exec(`
