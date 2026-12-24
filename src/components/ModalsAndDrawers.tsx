@@ -58,6 +58,11 @@ export interface OrderRecord {
   orderNumber: string;
   date: string;
   customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  address?: string;
+  postalCode?: string;
+  notes?: string;
   city: string;
   totalUsd: number;
   status: string;
@@ -445,6 +450,11 @@ export function ShoppingBagDrawer({
       message,
       orderNumber: orderNum,
       customerName: fullName.trim(),
+      customerEmail: email.trim() || undefined,
+      customerPhone: (whatsappNumber.trim() || phoneNumber.trim()) || undefined,
+      address: address.trim() || undefined,
+      postalCode: postalCode.trim() || undefined,
+      notes: notes.trim() || undefined,
       city: city.trim(),
       itemsSummary: summary,
       grandTotalUsd: pricing.grandTotalUsd,
@@ -493,6 +503,11 @@ export function ShoppingBagDrawer({
         year: 'numeric',
       }),
       customerName: preparedWhatsApp.customerName,
+      customerEmail: preparedWhatsApp.customerEmail,
+      customerPhone: preparedWhatsApp.customerPhone,
+      address: preparedWhatsApp.address,
+      postalCode: preparedWhatsApp.postalCode,
+      notes: preparedWhatsApp.notes,
       city: preparedWhatsApp.city,
       totalUsd: preparedWhatsApp.grandTotalUsd,
       status: 'Sent via WhatsApp — Confirmed by Client',
@@ -1290,6 +1305,7 @@ export function WishlistDrawer({
   isOpen,
   wishlistIds,
   currency,
+  products,
   onClose,
   onToggleWishlist,
   onAddToBag,
@@ -1298,6 +1314,7 @@ export function WishlistDrawer({
   isOpen: boolean;
   wishlistIds: string[];
   currency: Currency;
+  products?: Fragrance[];
   onClose: () => void;
   onToggleWishlist: (id: string) => void;
   onAddToBag: (fragrance: Fragrance, sizeMl: 50 | 100) => void;
@@ -1305,7 +1322,8 @@ export function WishlistDrawer({
 }) {
   if (!isOpen) return null;
 
-  const savedFragrances = FRAGRANCES.filter((f) => wishlistIds.includes(f.id));
+  const catalog = products && products.length > 0 ? products : FRAGRANCES;
+  const savedFragrances = catalog.filter((f) => wishlistIds.includes(f.id));
 
   return (
     <div
@@ -1407,14 +1425,17 @@ export function WishlistDrawer({
 export function DiscoveryBuilderModal({
   isOpen,
   currency,
+  products,
   onClose,
   onAddDiscoverySet,
 }: {
   isOpen: boolean;
   currency: Currency;
+  products?: Fragrance[];
   onClose: () => void;
   onAddDiscoverySet: (selectedNames: string[]) => void;
 }) {
+  const catalog = products && products.length > 0 ? products : FRAGRANCES;
   const [selectedIds, setSelectedIds] = useState<string[]>([
     'oud-celeste',
     'aurum-oudh',
@@ -1436,7 +1457,7 @@ export function DiscoveryBuilderModal({
   };
 
   const selectedNames = selectedIds
-    .map((id) => FRAGRANCES.find((f) => f.id === id)?.name)
+    .map((id) => catalog.find((f) => f.id === id)?.name)
     .filter((n): n is string => Boolean(n));
 
   return (
@@ -1480,7 +1501,7 @@ export function DiscoveryBuilderModal({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-            {FRAGRANCES.map((frag) => {
+            {catalog.map((frag) => {
               const isSelected = selectedIds.includes(frag.id);
               return (
                 <button

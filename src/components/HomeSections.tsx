@@ -25,6 +25,11 @@ import {
 } from '../data/fragrances';
 import { FragranceVisual, DiscoveryTrioVisual } from './AuraVisuals';
 import { HeroPerfumeCanvas } from './HeroPerfumeCanvas';
+import {
+  DEFAULT_SITE_CONTENT,
+  type AboutContent,
+  type PromoBannersContent,
+} from '../data/siteContent';
 
 interface HomeBenefitsAndCategoriesProps {
   currency: Currency;
@@ -40,6 +45,9 @@ interface HomeBenefitsAndCategoriesProps {
   onOpenDiscoveryBuilder: () => void;
   onNavigate: (route: PageRoute) => void;
   onExploreCollection: () => void;
+  products?: Fragrance[];
+  bestSellerIds?: string[];
+  promoBanners?: PromoBannersContent;
 }
 
 const BEST_SELLER_IDS = ['oud-celeste', 'aurum-oudh', 'ambre-nocturne', 'rose-imperiale'];
@@ -54,12 +62,19 @@ export const HomeBenefitsAndCategories = React.memo(function HomeBenefitsAndCate
   onOpenDiscoveryBuilder,
   onNavigate,
   onExploreCollection,
+  products,
+  bestSellerIds,
+  promoBanners,
 }: HomeBenefitsAndCategoriesProps) {
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  const catalog = products && products.length > 0 ? products : FRAGRANCES;
+  const activeBestSellerIds =
+    bestSellerIds && bestSellerIds.length > 0 ? bestSellerIds : BEST_SELLER_IDS;
+  const banners = promoBanners ?? DEFAULT_SITE_CONTENT.promoBanners;
 
-  const bestSellers = BEST_SELLER_IDS.map((id) =>
-    FRAGRANCES.find((f) => f.id === id)
-  ).filter((f): f is Fragrance => Boolean(f));
+  const bestSellers = activeBestSellerIds
+    .map((id) => catalog.find((f) => f.id === id))
+    .filter((f): f is Fragrance => Boolean(f));
 
   const categoryCards: {
     label: string;
@@ -115,7 +130,10 @@ export const HomeBenefitsAndCategories = React.memo(function HomeBenefitsAndCate
   };
 
   const luxuryBannerFrag =
-    FRAGRANCES.find((f) => f.id === 'encens-sacre') ?? FRAGRANCES[0];
+    catalog.find((f) => f.id === banners.leftProductId) ??
+    catalog.find((f) => f.id === 'encens-sacre') ??
+    catalog[0] ??
+    FRAGRANCES[0];
 
   return (
     <div className="w-full bg-[#100d09]">
@@ -212,7 +230,7 @@ export const HomeBenefitsAndCategories = React.memo(function HomeBenefitsAndCate
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
           {categoryCards.map((cat) => {
             const frag = cat.fragranceId
-              ? FRAGRANCES.find((f) => f.id === cat.fragranceId)
+              ? catalog.find((f) => f.id === cat.fragranceId)
               : undefined;
 
             return (
@@ -391,15 +409,14 @@ export const HomeBenefitsAndCategories = React.memo(function HomeBenefitsAndCate
           <div className="relative bg-[#080704] border border-[#26221d] hover:border-[#c89849]/60 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-center transition-colors">
             <div className="sm:col-span-7 p-6 sm:p-8 space-y-3.5 relative z-10">
               <span className="text-[10px] font-semibold uppercase tracking-[0.25em] text-[#efb75a] block">
-                Vault Editions · 30–45%
+                {banners.leftEyebrow}
               </span>
               <h3 className="font-display text-2xl sm:text-3xl text-[#f5efe6] leading-tight">
-                Luxury Perfumes{' '}
-                <span className="text-[#f2bc61]">Collection</span>
+                {banners.leftTitle}{' '}
+                <span className="text-[#f2bc61]">{banners.leftHighlight}</span>
               </h3>
               <p className="text-xs sm:text-sm text-[#c9bea9] font-light leading-relaxed">
-                Small-batch Extraits de Parfum and Pure Absolute Flacons macerated in smoked
-                French oak for lasting presence.
+                {banners.leftDescription}
               </p>
               <div className="pt-1">
                 <button
@@ -428,14 +445,14 @@ export const HomeBenefitsAndCategories = React.memo(function HomeBenefitsAndCate
           <div className="relative bg-[#080704] border border-[#26221d] hover:border-[#c89849]/60 rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-center transition-colors">
             <div className="sm:col-span-7 p-6 sm:p-8 space-y-3.5 relative z-10">
               <span className="text-[10px] font-semibold uppercase tracking-[0.25em] text-[#efb75a] block">
-                Complimentary Engraving &amp; Discovery
+                {banners.rightEyebrow}
               </span>
               <h3 className="font-display text-2xl sm:text-3xl text-[#f5efe6] leading-tight">
-                Special Gift <span className="text-[#f2bc61]">Offers</span>
+                {banners.rightTitle}{' '}
+                <span className="text-[#f2bc61]">{banners.rightHighlight}</span>
               </h3>
               <p className="text-xs sm:text-sm text-[#c9bea9] font-light leading-relaxed">
-                Curate a bespoke 3 × 5ml Discovery Trio ({formatPrice(65, currency)} redeemable) or
-                enjoy a complimentary Discovery Trio with orders over {formatPrice(200, currency)}.
+                {banners.rightDescription}
               </p>
               <div className="pt-1">
                 <button
@@ -534,6 +551,8 @@ interface HomeEditorialAndCommunityProps {
   onAddReview: (review: Omit<ClientReview, 'id' | 'date'>) => void;
   onNavigate: (route: PageRoute) => void;
   onSelectFragrance: (fragrance: Fragrance) => void;
+  products?: Fragrance[];
+  about?: AboutContent;
 }
 
 export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCommunity({
@@ -541,10 +560,14 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
   onAddReview,
   onNavigate,
   onSelectFragrance,
+  products,
+  about,
 }: HomeEditorialAndCommunityProps) {
+  const catalog = products && products.length > 0 ? products : FRAGRANCES;
+  const aboutContent = about ?? DEFAULT_SITE_CONTENT.about;
   const [reviewFormOpen, setReviewFormOpen] = useState(false);
   const [authorName, setAuthorName] = useState('');
-  const [fragranceId, setFragranceId] = useState(FRAGRANCES[0].id);
+  const [fragranceId, setFragranceId] = useState(catalog[0]?.id ?? FRAGRANCES[0].id);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
 
@@ -578,17 +601,16 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
           <div className="lg:col-span-5 p-6 sm:p-8 lg:p-10 space-y-4">
             <div className="flex items-center gap-3">
               <span className="text-[10px] font-semibold uppercase tracking-[0.28em] text-[#efb75a]">
-                About AURA NOIR
+                {aboutContent.eyebrow}
               </span>
               <span className="w-12 h-px bg-[#c89849]/60" />
             </div>
             <h2 className="font-display text-3xl text-[#f5efe6] leading-tight">
-              Liquid Architecture from <span className="text-[#f2bc61]">Paris</span>
+              {aboutContent.heading}{' '}
+              <span className="text-[#f2bc61]">{aboutContent.highlight}</span>
             </h2>
             <p className="text-sm text-[#c9bea9] font-light leading-relaxed">
-              We treat fragrance as liquid architecture. Every creation begins with single-harvest
-              botanicals sourced directly from smallholder distillers, aged up to 290 days in
-              smoked French oak vessels until raw spices and resins fuse into a seamless signature.
+              {aboutContent.description}
             </p>
             <div className="pt-2">
               <button
@@ -612,9 +634,9 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
                 <Gem className="w-4 h-4" />
               </div>
               <div>
-                <p className="font-display text-base text-[#f5efe6]">Single-Harvest</p>
+                <p className="font-display text-base text-[#f5efe6]">{aboutContent.highlight1Title}</p>
                 <p className="text-[11px] text-[#9f9282]">
-                  18–45% Botanical Extrait &amp; Pure Absolute Tiers
+                  {aboutContent.highlight1Subtitle}
                 </p>
               </div>
             </div>
@@ -624,9 +646,9 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
                 <Sparkles className="w-4 h-4" />
               </div>
               <div>
-                <p className="font-display text-base text-[#f5efe6]">4 Global Salons</p>
+                <p className="font-display text-base text-[#f5efe6]">{aboutContent.highlight2Title}</p>
                 <p className="text-[11px] text-[#9f9282]">
-                  Paris · London · New York · Tokyo
+                  {aboutContent.highlight2Subtitle}
                 </p>
               </div>
             </div>
@@ -636,9 +658,9 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
                 <Globe className="w-4 h-4" />
               </div>
               <div>
-                <p className="font-display text-base text-[#f5efe6]">Worldwide Shipping</p>
+                <p className="font-display text-base text-[#f5efe6]">{aboutContent.highlight3Title}</p>
                 <p className="text-[11px] text-[#9f9282]">
-                  Climate-controlled express delivery worldwide
+                  {aboutContent.highlight3Subtitle}
                 </p>
               </div>
             </div>
@@ -680,7 +702,7 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
           <div className="space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               {reviews.map((rev) => {
-                const reviewedFrag = FRAGRANCES.find((f) => f.id === rev.fragranceId);
+                const reviewedFrag = catalog.find((f) => f.id === rev.fragranceId);
                 return (
                   <article
                     key={rev.id}
@@ -759,7 +781,7 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
                   onChange={(e) => setFragranceId(e.target.value)}
                   className="w-full bg-[#1e1813] border border-[#2d251b] focus:border-[#efb75a] focus:outline-none px-3 py-2 text-xs text-[#f5efe6] rounded-md"
                 >
-                  {FRAGRANCES.map((f) => (
+                  {catalog.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name}
                     </option>
@@ -846,7 +868,7 @@ export const HomeEditorialAndCommunity = React.memo(function HomeEditorialAndCom
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               {JOURNAL_ARTICLES.map((art) => {
                 const frag =
-                  FRAGRANCES.find((f) => f.id === art.featuredId) ?? FRAGRANCES[0];
+                  catalog.find((f) => f.id === art.featuredId) ?? catalog[0] ?? FRAGRANCES[0];
                 return (
                   <article
                     key={art.issue}

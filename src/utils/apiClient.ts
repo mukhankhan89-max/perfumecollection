@@ -145,24 +145,28 @@ export async function apiLogout(): Promise<void> {
   }
 }
 
-export async function apiGetCart(): Promise<BagItem[]> {
+export async function apiGetCart(catalog: Fragrance[] = FRAGRANCES): Promise<BagItem[]> {
   const res = await apiRequest<{ items: ServerBagItemPayload[] }>('/api/cart', {
     method: 'GET',
   });
-  return hydrateBagItems(res.items);
+  return hydrateBagItems(res.items, catalog);
 }
 
-export async function apiAddCartItem(payload: CartAddPayload): Promise<BagItem[]> {
+export async function apiAddCartItem(
+  payload: CartAddPayload,
+  catalog: Fragrance[] = FRAGRANCES
+): Promise<BagItem[]> {
   const res = await apiRequest<{ items: ServerBagItemPayload[] }>('/api/cart/items', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  return hydrateBagItems(res.items);
+  return hydrateBagItems(res.items, catalog);
 }
 
 export async function apiUpdateCartItemQuantity(
   key: string,
-  quantity: number
+  quantity: number,
+  catalog: Fragrance[] = FRAGRANCES
 ): Promise<BagItem[]> {
   const res = await apiRequest<{ items: ServerBagItemPayload[] }>(
     `/api/cart/items/${encodeURIComponent(key)}`,
@@ -171,12 +175,13 @@ export async function apiUpdateCartItemQuantity(
       body: JSON.stringify({ quantity }),
     }
   );
-  return hydrateBagItems(res.items);
+  return hydrateBagItems(res.items, catalog);
 }
 
 export async function apiSwitchCartItemSize(
   key: string,
-  sizeMl: 50 | 100
+  sizeMl: 50 | 100,
+  catalog: Fragrance[] = FRAGRANCES
 ): Promise<BagItem[]> {
   const res = await apiRequest<{ items: ServerBagItemPayload[] }>(
     `/api/cart/items/${encodeURIComponent(key)}`,
@@ -185,32 +190,38 @@ export async function apiSwitchCartItemSize(
       body: JSON.stringify({ sizeMl }),
     }
   );
-  return hydrateBagItems(res.items);
+  return hydrateBagItems(res.items, catalog);
 }
 
-export async function apiRemoveCartItem(key: string): Promise<BagItem[]> {
+export async function apiRemoveCartItem(
+  key: string,
+  catalog: Fragrance[] = FRAGRANCES
+): Promise<BagItem[]> {
   const res = await apiRequest<{ items: ServerBagItemPayload[] }>(
     `/api/cart/items/${encodeURIComponent(key)}`,
     {
       method: 'DELETE',
     }
   );
-  return hydrateBagItems(res.items);
+  return hydrateBagItems(res.items, catalog);
 }
 
-export async function apiClearCart(): Promise<BagItem[]> {
+export async function apiClearCart(catalog: Fragrance[] = FRAGRANCES): Promise<BagItem[]> {
   const res = await apiRequest<{ items: ServerBagItemPayload[] }>('/api/cart', {
     method: 'DELETE',
   });
-  return hydrateBagItems(res.items);
+  return hydrateBagItems(res.items, catalog);
 }
 
-export async function apiMergeGuestCart(items: CartAddPayload[]): Promise<BagItem[]> {
+export async function apiMergeGuestCart(
+  items: CartAddPayload[],
+  catalog: Fragrance[] = FRAGRANCES
+): Promise<BagItem[]> {
   const res = await apiRequest<{ items: ServerBagItemPayload[] }>('/api/cart/merge', {
     method: 'POST',
     body: JSON.stringify({ items }),
   });
-  return hydrateBagItems(res.items);
+  return hydrateBagItems(res.items, catalog);
 }
 
 export async function apiGetOrders(): Promise<OrderRecord[]> {
@@ -222,7 +233,8 @@ export async function apiGetOrders(): Promise<OrderRecord[]> {
 
 export async function apiPlaceOrder(
   order: OrderRecord,
-  orderedItems?: OrderedItemSnapshot[]
+  orderedItems?: OrderedItemSnapshot[],
+  catalog: Fragrance[] = FRAGRANCES
 ): Promise<{ order: OrderRecord; items: BagItem[]; orders: OrderRecord[] }> {
   const res = await apiRequest<{
     order: OrderRecord;
@@ -234,7 +246,7 @@ export async function apiPlaceOrder(
   });
   return {
     order: res.order,
-    items: hydrateBagItems(res.items),
+    items: hydrateBagItems(res.items, catalog),
     orders: Array.isArray(res.orders) ? res.orders : [],
   };
 }

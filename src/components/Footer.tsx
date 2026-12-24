@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Instagram, Globe, Sparkles, BookOpen, Lock } from 'lucide-react';
 import { PageRoute } from '../data/fragrances';
+import { DEFAULT_SITE_CONTENT, type ContactContent } from '../data/siteContent';
 
 interface FooterProps {
   isHome?: boolean;
@@ -8,6 +9,8 @@ interface FooterProps {
   onFilterConcentration: (concentration: string) => void;
   onOpenDiscoveryBuilder: () => void;
   onOpenAccount: () => void;
+  onOpenAdmin?: () => void;
+  contact?: ContactContent;
   subscribedEmail?: string | null;
   onSubscribeNewsletter?: (email: string) => void;
   onSocialNotify?: (channel: string) => void;
@@ -19,10 +22,13 @@ export const Footer = React.memo(function Footer({
   onFilterConcentration,
   onOpenDiscoveryBuilder,
   onOpenAccount,
+  onOpenAdmin,
+  contact,
   subscribedEmail,
   onSubscribeNewsletter,
   onSocialNotify,
 }: FooterProps) {
+  const contactInfo = contact ?? DEFAULT_SITE_CONTENT.contact;
   const [email, setEmail] = useState('');
   const [localSubscribed, setLocalSubscribed] = useState(false);
   const [emailError, setEmailError] = useState('');
@@ -63,14 +69,13 @@ export const Footer = React.memo(function Footer({
                 </span>
               </div>
               <p className="text-sm text-[#c9bea9] max-w-sm font-light leading-relaxed">
-                An architectural approach to niche perfumery. Conceived in Paris, composed with rare
-                raw distillates, and bottled in monolithic flacons intended as personal talismans.
+                {contactInfo.footerBlurb}
               </p>
               <div className="pt-1">
                 <p className="text-[10px] font-semibold uppercase tracking-widest text-[#efb75a] mb-1">
                   Bespoke Fragrance Salon
                 </p>
-                <p className="text-sm text-[#9f9282]">18 Place Vendôme, 75001 Paris, France</p>
+                <p className="text-sm text-[#9f9282]">{contactInfo.address}</p>
               </div>
             </div>
 
@@ -299,6 +304,15 @@ export const Footer = React.memo(function Footer({
               >
                 Our Story
               </button>
+              {onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="hover:text-[#efb75a] transition-colors uppercase opacity-70 hover:opacity-100"
+                >
+                  Admin
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -321,14 +335,13 @@ export const Footer = React.memo(function Footer({
               </span>
             </div>
             <p className="text-sm text-[#c9bea9] max-w-sm font-light leading-relaxed">
-              An architectural approach to niche perfumery. Conceived in Paris, composed with rare
-              raw distillates, and bottled in monolithic flacons intended as personal talismans.
+              {contactInfo.footerBlurb}
             </p>
             <div className="pt-2">
               <p className="text-[10px] font-semibold uppercase tracking-widest text-[#efb75a] mb-1.5">
                 Bespoke Fragrance Salon
               </p>
-              <p className="text-sm text-[#9f9282]">18 Place Vendôme, 75001 Paris, France</p>
+              <p className="text-sm text-[#9f9282]">{contactInfo.address}</p>
             </div>
           </div>
 
@@ -510,6 +523,15 @@ export const Footer = React.memo(function Footer({
             >
               Our Story
             </button>
+            {onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="hover:text-[#efb75a] transition-colors uppercase opacity-70 hover:opacity-100"
+              >
+                Admin
+              </button>
+            )}
           </div>
         </div>
       </div>

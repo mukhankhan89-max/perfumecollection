@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Fragrance, DISCOVERY_TRIO_IMAGE } from '../data/fragrances';
+import { isSafeImageUrl } from '../data/siteContent';
 
 function toWebpPath(src: string): string | null {
   if (!src.startsWith('/assets/aistudio/')) return null;
@@ -193,10 +194,7 @@ export function FragranceVisual({
   priority?: boolean;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const hasGenuinePhoto =
-    fragrance.image &&
-    fragrance.image.startsWith('/assets/aistudio/') &&
-    !imgFailed;
+  const hasGenuinePhoto = isSafeImageUrl(fragrance.image) && !imgFailed;
 
   if (hasGenuinePhoto && fragrance.image) {
     const webpSrc = toWebpPath(fragrance.image);

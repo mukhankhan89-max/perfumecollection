@@ -10,11 +10,19 @@ import {
   formatPrice,
 } from '../data/fragrances';
 import { FragranceVisual } from './AuraVisuals';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_SITE_CONTENT,
+  type ContactContent,
+  type StorefrontCategory,
+} from '../data/siteContent';
 
 interface CollectionsViewProps {
   currency: Currency;
   onFilterByFamily: (family: OlfactoryFamily) => void;
   onSelectFragrance: (fragrance: Fragrance) => void;
+  products?: Fragrance[];
+  categories?: StorefrontCategory[];
 }
 
 const COLLECTION_STORIES: {
@@ -70,7 +78,13 @@ export function CollectionsView({
   currency,
   onFilterByFamily,
   onSelectFragrance,
+  products,
+  categories,
 }: CollectionsViewProps) {
+  const catalog = products && products.length > 0 ? products : FRAGRANCES;
+  const activeCategories =
+    categories && categories.length > 0 ? categories : DEFAULT_CATEGORIES;
+
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-10 space-y-12">
       <div className="space-y-3 max-w-2xl">
@@ -87,12 +101,13 @@ export function CollectionsView({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {COLLECTION_STORIES.map((col) => {
-          const heroFrag = FRAGRANCES.find((f) => f.id === col.heroId) ?? FRAGRANCES[0];
-          const count = FRAGRANCES.filter((f) => f.family === col.family).length;
+        {activeCategories.map((col) => {
+          const heroFrag =
+            catalog.find((f) => f.id === col.heroProductId) ?? catalog[0] ?? FRAGRANCES[0];
+          const count = catalog.filter((f) => f.family === col.name).length;
           return (
             <article
-              key={col.family}
+              key={col.id}
               className="bg-[#150f0c] border border-[#26221d] rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 hover:border-[#efb75a]/45 transition-colors"
             >
               <div
@@ -110,7 +125,7 @@ export function CollectionsView({
                     <span>Collection {col.roman}</span>
                     <span className="text-[#9e8f76] tabular-nums">{count} Creations</span>
                   </div>
-                  <h2 className="font-display text-2xl text-[#f5efe6]">{col.family}</h2>
+                  <h2 className="font-display text-2xl text-[#f5efe6]">{col.name}</h2>
                   <p className="text-xs uppercase tracking-wider text-[#c9bea9]">{col.tagline}</p>
                   <p className="text-sm text-[#c9bea9] font-light leading-relaxed pt-2">
                     {col.description}
@@ -130,7 +145,7 @@ export function CollectionsView({
                   </span>
                   <button
                     type="button"
-                    onClick={() => onFilterByFamily(col.family)}
+                    onClick={() => onFilterByFamily(col.name as OlfactoryFamily)}
                     className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[#efb75a] hover:text-[#f2bc61]"
                   >
                     <span>Explore</span>
@@ -296,10 +311,13 @@ export function ArtOfOlfactionView({
 export function JournalView({
   onSelectFragrance,
   onNavigate,
+  products,
 }: {
   onSelectFragrance: (fragrance: Fragrance) => void;
   onNavigate: (route: PageRoute) => void;
+  products?: Fragrance[];
 }) {
+  const catalog = products && products.length > 0 ? products : FRAGRANCES;
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-10 space-y-12">
       <div className="max-w-2xl space-y-3">
@@ -317,7 +335,7 @@ export function JournalView({
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {JOURNAL_ARTICLES.map((art) => {
-          const frag = FRAGRANCES.find((f) => f.id === art.featuredId) ?? FRAGRANCES[0];
+          const frag = catalog.find((f) => f.id === art.featuredId) ?? catalog[0] ?? FRAGRANCES[0];
           return (
             <article
               key={art.issue}
@@ -469,7 +487,8 @@ export function BoutiquesView({ onOpenConsultation }: { onOpenConsultation: () =
   );
 }
 
-export function ContactView() {
+export function ContactView({ contact }: { contact?: ContactContent }) {
+  const contactInfo = contact ?? DEFAULT_SITE_CONTENT.contact;
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [topic, setTopic] = useState('Bottle Engraving & Gifting');
@@ -503,25 +522,21 @@ export function ContactView() {
             <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold mb-1">
               Worldwide Express Courier
             </p>
-            <p>
-              Complimentary climate-controlled delivery on all flacons over $200, accompanied by a
-              complimentary Discovery Trio voucher.
-            </p>
+            <p>{contactInfo.shippingNote}</p>
           </div>
           <div>
             <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold mb-1">
               Bespoke Bottle Engraving
             </p>
-            <p>
-              Hand-engraved brass neck plaques up to 12 characters are complimentary on all 50 ML
-              and 100 ML flacons.
-            </p>
+            <p>{contactInfo.engravingNote}</p>
           </div>
           <div>
             <p className="text-[10px] uppercase tracking-widest text-[#efb75a] font-semibold mb-1">
               Direct Correspondence
             </p>
-            <p className="text-[#9e8f76]">concierge@auranoir-paris.example · +33 1 42 68 55 00</p>
+            <p className="text-[#9e8f76]">
+              {contactInfo.email} · {contactInfo.phone}
+            </p>
           </div>
         </div>
       </div>

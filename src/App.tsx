@@ -20,6 +20,15 @@ import {
 } from './components/HomeSections';
 import { HomeView } from './components/HomeHero';
 import type { BagItem, OrderRecord } from './components/ModalsAndDrawers';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_SITE_CONTENT,
+  type SiteContentBundle,
+  type StorefrontCategory,
+} from './data/siteContent';
+import { apiSubmitPublicReview, fetchStorefront } from './utils/adminApi';
+
+const AdminPanel = lazy(() => import('./components/AdminPanel'));
 
 const CatalogView = lazy(() =>
   import('./components/CatalogView').then((m) => ({ default: m.CatalogView }))
@@ -106,11 +115,7 @@ function loadSavedWishlist(): string[] {
     if (!raw) return DEFAULT_WISHLIST;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_WISHLIST;
-    const valid = parsed.filter(
-      (id): id is string =>
-        typeof id === 'string' && FRAGRANCES.some((f) => f.id === id)
-    );
-    return valid;
+    return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
   } catch {
     return DEFAULT_WISHLIST;
   }
@@ -151,9 +156,19 @@ interface ToastState {
 }
 
 export default function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.location.pathname.startsWith('/admin') : false
+  );
   const [currentRoute, setCurrentRoute] = useState<PageRoute>('home');
   const [currency, setCurrency] = useState<Currency>(loadSavedCurrency);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Live SQLite-backed Storefront Catalog & Content (defaults ensure instant first paint)
+  const [products, setProducts] = useState<Fragrance[]>(FRAGRANCES);
+  const productsRef = useRef<Fragrance[]>(products);
+  productsRef.current = products;
+  const [categories, setCategories] = useState<StorefrontCategory[]>(DEFAULT_CATEGORIES);
+  const [siteContent, setSiteContent] = useState<SiteContentBundle>(DEFAULT_SITE_CONTENT);
 
   // Catalog Filters (from Collections / Footer / Search)
   const [selectedFamilies, setSelectedFamilies] = useState<OlfactoryFamily[]>([]);
@@ -188,6 +203,55 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const handlePopState = () => {
+      setIsAdminRoute(window.location.pathname.startsWith('/admin'));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateToAdmin = useCallback(() => {
+    if (window.location.pathname !== '/admin/login' && !window.location.pathname.startsWith('/admin')) {
+      window.history.pushState({}, '', '/admin');
+    }
+    setIsAdminRoute(true);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const exitAdminToStore = useCallback(() => {
+    window.history.pushState({}, '', '/');
+    setIsAdminRoute(false);
+    setCurrentRoute('home');
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const refreshStorefront = useCallback(async () => {
+    try {
+      const payload = await fetchStorefront();
+      if (Array.isArray(payload.products) && payload.products.length > 0) {
+        productsRef.current = payload.products;
+        setProducts(payload.products);
+      }
+      if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+        setCategories(payload.categories);
+      }
+      if (payload.content) {
+        setSiteContent(payload.content);
+      }
+      if (Array.isArray(payload.reviews)) {
+        setReviews(payload.reviews);
+      }
+    } catch {
+      // Preserve bundled defaults if storefront API is temporarily unreachable
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStorefront();
+  }, [refreshStorefront]);
+
+  useEffect(() => {
+    if (isAdminRoute) return;
     const win = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
@@ -198,7 +262,7 @@ export default function App() {
     }
     const timer = window.setTimeout(() => setChatbotMounted(true), 400);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [isAdminRoute]);
 
   const showToast = useCallback((nextToast: ToastState) => {
     setToast(nextToast);
@@ -260,7 +324,7 @@ export default function App() {
           authUserRef.current = session.user;
           setAuthUser(session.user);
           const [serverItems, serverOrders] = await Promise.all([
-            apiGetCart(),
+            apiGetCart(productsRef.current),
             apiGetOrders(),
           ]);
           if (cancelled) return;
@@ -316,7 +380,7 @@ export default function App() {
       if (document.visibilityState === 'hidden') return;
       if (!authUserRef.current) return;
       try {
-        const serverItems = await apiGetCart();
+        const serverItems = await apiGetCart(productsRef.current);
         if (authUserRef.current?.id === authUser.id) {
           applyServerCartItems(serverItems);
         }
@@ -374,6 +438,10 @@ export default function App() {
 
   // Dynamic page title sync for technical SEO and browser history
   useEffect(() => {
+    if (isAdminRoute) {
+      document.title = 'Admin Console — AURA NOIR';
+      return;
+    }
     const titles: Record<PageRoute, string> = {
       home: 'AURA NOIR — Haute Parfumerie · Paris',
       fragrances: 'Fragrances Collection — AURA NOIR Paris',
@@ -384,7 +452,7 @@ export default function App() {
       contact: 'Client Concierge & Care — AURA NOIR Paris',
     };
     document.title = titles[currentRoute] || 'AURA NOIR — Haute Parfumerie · Paris';
-  }, [currentRoute]);
+  }, [currentRoute, isAdminRoute]);
 
   // Escape key dismissal for accessibility
   useEffect(() => {
@@ -404,7 +472,7 @@ export default function App() {
 
   const filteredFragrances = useMemo(() => {
     const query = searchQuery.trim();
-    const baseFiltered = FRAGRANCES.filter((frag) => {
+    const baseFiltered = products.filter((frag) => {
       if (selectedFamilies.length > 0 && !selectedFamilies.includes(frag.family)) {
         return false;
       }
@@ -438,6 +506,7 @@ export default function App() {
       (a, b) => scoreFragranceNameMatch(b.name, query) - scoreFragranceNameMatch(a.name, query)
     );
   }, [
+    products,
     searchQuery,
     selectedFamilies,
     selectedConcentrations,
@@ -474,7 +543,7 @@ export default function App() {
   }, []);
 
   const toggleWishlist = useCallback((id: string) => {
-    const frag = FRAGRANCES.find((f) => f.id === id);
+    const frag = productsRef.current.find((f) => f.id === id);
     setWishlistIds((prev) => {
       const exists = prev.includes(id);
       if (frag) {
@@ -507,10 +576,10 @@ export default function App() {
           discoverySelection: item.discoverySelection,
           quantity: item.quantity,
         }));
-        nextItems = await apiMergeGuestCart(serialized);
+        nextItems = await apiMergeGuestCart(serialized, productsRef.current);
         clearGuestBagFromStorage();
       } else {
-        nextItems = await apiGetCart();
+        nextItems = await apiGetCart(productsRef.current);
       }
 
       clearPendingCheckout('guest');
@@ -556,7 +625,7 @@ export default function App() {
             sizeMl,
             engraving,
             quantity: 1,
-          });
+          }, productsRef.current);
           applyServerCartItems(nextItems);
           showToast({
             message: `${fragrance.name} (${sizeMl} ML) added to your bag`,
@@ -610,7 +679,7 @@ export default function App() {
             type: 'discovery-trio',
             discoverySelection: selectedNames,
             quantity: 1,
-          });
+          }, productsRef.current);
           applyServerCartItems(nextItems);
           showToast({ message: 'Bespoke Discovery Trio added to your bag' });
           setBagOpen(true);
@@ -655,8 +724,8 @@ export default function App() {
         try {
           const nextItems =
             nextQty <= 0
-              ? await apiRemoveCartItem(key)
-              : await apiUpdateCartItemQuantity(key, nextQty);
+              ? await apiRemoveCartItem(key, productsRef.current)
+              : await apiUpdateCartItemQuantity(key, nextQty, productsRef.current);
           applyServerCartItems(nextItems);
         } catch (err) {
           handleServerError(err, 'Unable to update item quantity.');
@@ -679,7 +748,7 @@ export default function App() {
     async (key: string) => {
       if (authUserRef.current) {
         try {
-          const nextItems = await apiRemoveCartItem(key);
+          const nextItems = await apiRemoveCartItem(key, productsRef.current);
           applyServerCartItems(nextItems);
           showToast({ message: 'Item removed from your shopping bag' });
         } catch (err) {
@@ -700,8 +769,8 @@ export default function App() {
         try {
           const nextItems =
             quantity <= 0
-              ? await apiRemoveCartItem(key)
-              : await apiUpdateCartItemQuantity(key, quantity);
+              ? await apiRemoveCartItem(key, productsRef.current)
+              : await apiUpdateCartItemQuantity(key, quantity, productsRef.current);
           applyServerCartItems(nextItems);
         } catch (err) {
           handleServerError(err, 'Unable to update item quantity.');
@@ -723,7 +792,7 @@ export default function App() {
     async (key: string, nextSizeMl: 50 | 100) => {
       if (authUserRef.current) {
         try {
-          const nextItems = await apiSwitchCartItemSize(key, nextSizeMl);
+          const nextItems = await apiSwitchCartItemSize(key, nextSizeMl, productsRef.current);
           applyServerCartItems(nextItems);
         } catch (err) {
           handleServerError(err, 'Unable to change flacon size.');
@@ -769,7 +838,7 @@ export default function App() {
   const handleClearBag = useCallback(async () => {
     if (authUserRef.current) {
       try {
-        const nextItems = await apiClearCart();
+        const nextItems = await apiClearCart(productsRef.current);
         applyServerCartItems(nextItems);
         showToast({ message: 'Shopping bag cleared' });
       } catch (err) {
@@ -805,7 +874,7 @@ export default function App() {
     async (order: OrderRecord, orderedItems?: OrderedItemSnapshot[]) => {
       if (authUserRef.current) {
         try {
-          const result = await apiPlaceOrder(order, orderedItems);
+          const result = await apiPlaceOrder(order, orderedItems, productsRef.current);
           applyServerCartItems(result.items);
           setOrders(result.orders);
           showToast({
@@ -845,19 +914,19 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [clearAllFilters]);
 
-  const handleAddReview = useCallback((review: Omit<ClientReview, 'id' | 'date'>) => {
-    const newReview: ClientReview = {
-      ...review,
-      id: `rev-${Date.now()}`,
-      date: new Date().toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      }),
-    };
-    setReviews((prev) => [newReview, ...prev]);
-    showToast({ message: 'Thank you — your review has been published.' });
-  }, [showToast]);
+  const handleAddReview = useCallback(
+    async (review: Omit<ClientReview, 'id' | 'date'>) => {
+      try {
+        const saved = await apiSubmitPublicReview(review);
+        setReviews((prev) => [saved, ...prev.filter((r) => r.id !== saved.id)]);
+        showToast({ message: 'Thank you — your review has been published.' });
+      } catch (err) {
+        const msg = err instanceof Error && err.message ? err.message : 'Could not publish review.';
+        showToast({ message: msg });
+      }
+    },
+    [showToast]
+  );
 
   const handleSubscribeNewsletter = useCallback((emailAddress: string) => {
     setSubscribedEmail(emailAddress);
@@ -910,6 +979,25 @@ export default function App() {
     [bagItems]
   );
 
+  if (isAdminRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#080704] flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full border-2 border-[#efb75a]/30 border-t-[#efb75a] animate-spin" />
+          </div>
+        }
+      >
+        <AdminPanel
+          onExitToStore={exitAdminToStore}
+          onStorefrontDataChanged={() => {
+            void refreshStorefront();
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#100d09] text-[#f5efe6] flex flex-col overflow-x-clip">
       <Header
@@ -931,6 +1019,9 @@ export default function App() {
         onOpenAccount={() => setAccountOpen(true)}
         authUser={authUser}
         onSelectFragrance={setActiveFragrance}
+        products={products}
+        categories={categories}
+        announcement={siteContent.announcement}
       />
 
       <main className="flex-1 w-full">
@@ -939,6 +1030,7 @@ export default function App() {
             <HomeView
               onNavigate={setCurrentRoute}
               onExploreCollection={scrollToCollection}
+              hero={siteContent.hero}
             />
             <HomeBenefitsAndCategories
               currency={currency}
@@ -950,12 +1042,17 @@ export default function App() {
               onOpenDiscoveryBuilder={openDiscoveryBuilder}
               onNavigate={setCurrentRoute}
               onExploreCollection={scrollToCollection}
+              products={products}
+              bestSellerIds={siteContent.bestSellerIds}
+              promoBanners={siteContent.promoBanners}
             />
             <HomeEditorialAndCommunity
               reviews={reviews}
               onAddReview={handleAddReview}
               onNavigate={setCurrentRoute}
               onSelectFragrance={setActiveFragrance}
+              products={products}
+              about={siteContent.about}
             />
           </>
         )}
@@ -972,7 +1069,7 @@ export default function App() {
           {currentRoute === 'fragrances' && (
             <CatalogView
               fragrances={filteredFragrances}
-              allFragrancesCount={FRAGRANCES.length}
+              allFragrancesCount={products.length}
               selectedFamilies={selectedFamilies}
               onToggleFamily={toggleFamily}
               selectedConcentrations={selectedConcentrations}
@@ -1002,6 +1099,8 @@ export default function App() {
           {currentRoute === 'collections' && (
             <CollectionsView
               currency={currency}
+              products={products}
+              categories={categories}
               onFilterByFamily={(family) => {
                 clearAllFilters();
                 setSelectedFamilies([family]);
@@ -1021,6 +1120,7 @@ export default function App() {
 
           {currentRoute === 'journal' && (
             <JournalView
+              products={products}
               onSelectFragrance={setActiveFragrance}
               onNavigate={setCurrentRoute}
             />
@@ -1030,7 +1130,7 @@ export default function App() {
             <BoutiquesView onOpenConsultation={() => setConsultationOpen(true)} />
           )}
 
-          {currentRoute === 'contact' && <ContactView />}
+          {currentRoute === 'contact' && <ContactView contact={siteContent.contact} />}
         </Suspense>
       </main>
 
@@ -1040,6 +1140,8 @@ export default function App() {
         onFilterConcentration={handleFooterFilterConcentration}
         onOpenDiscoveryBuilder={openDiscoveryBuilder}
         onOpenAccount={openAccountModal}
+        onOpenAdmin={navigateToAdmin}
+        contact={siteContent.contact}
         subscribedEmail={subscribedEmail}
         onSubscribeNewsletter={handleSubscribeNewsletter}
         onSocialNotify={handleSocialNotify}
@@ -1114,6 +1216,7 @@ export default function App() {
             isOpen={wishlistOpen}
             wishlistIds={wishlistIds}
             currency={currency}
+            products={products}
             onClose={() => setWishlistOpen(false)}
             onToggleWishlist={toggleWishlist}
             onAddToBag={handleAddToBag}
@@ -1125,6 +1228,7 @@ export default function App() {
           <DiscoveryBuilderModal
             isOpen={discoveryBuilderOpen}
             currency={currency}
+            products={products}
             onClose={() => setDiscoveryBuilderOpen(false)}
             onAddDiscoverySet={handleAddDiscoverySet}
           />

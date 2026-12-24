@@ -26,6 +26,11 @@ import { AuraNoirEmblem, FragranceVisual } from './AuraVisuals';
 import { searchFragrancesByName } from '../utils/fragranceSearch';
 
 import type { AuthUser } from '../utils/apiClient';
+import {
+  DEFAULT_SITE_CONTENT,
+  type AnnouncementContent,
+  type StorefrontCategory,
+} from '../data/siteContent';
 
 export interface NavFilterSelection {
   family?: OlfactoryFamily;
@@ -53,6 +58,9 @@ interface HeaderProps {
   onOpenAccount: () => void;
   authUser?: AuthUser | null;
   onSelectFragrance: (fragrance: Fragrance) => void;
+  products?: Fragrance[];
+  categories?: StorefrontCategory[];
+  announcement?: AnnouncementContent;
 }
 
 const SHOP_DROPDOWN_ITEMS: {
@@ -115,7 +123,16 @@ export function Header({
   onOpenAccount,
   authUser = null,
   onSelectFragrance,
+  products,
+  categories,
+  announcement,
 }: HeaderProps) {
+  const catalog = products ?? FRAGRANCES;
+  const announcementText = announcement ?? DEFAULT_SITE_CONTENT.announcement;
+  const familyList: OlfactoryFamily[] =
+    categories && categories.length > 0
+      ? (categories.map((c) => c.name) as OlfactoryFamily[])
+      : OLFACTORY_FAMILIES;
   const [bannerVisible, setBannerVisible] = useState(true);
   const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -193,8 +210,8 @@ export function Header({
 
   const searchResults = useMemo(() => {
     if (!debouncedQuery.trim()) return [];
-    return searchFragrancesByName(debouncedQuery, FRAGRANCES);
-  }, [debouncedQuery]);
+    return searchFragrancesByName(debouncedQuery, catalog);
+  }, [debouncedQuery, catalog]);
 
   const handleNavClick = (route: PageRoute) => {
     setMenuDrawerOpen(false);
@@ -255,10 +272,10 @@ export function Header({
               <span className="inline-flex items-center gap-1 sm:gap-1.5 text-[#c89849] min-w-0 flex-1">
                 <Truck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#efb75a] shrink-0" />
                 <span className="sm:hidden truncate">
-                  Free Shipping Over {formatPrice(200, currency)}
+                  {announcementText.homeMobilePrefix} {formatPrice(200, currency)}
                 </span>
                 <span className="hidden sm:inline truncate">
-                  Free Worldwide Shipping on orders over {formatPrice(200, currency)}
+                  {announcementText.homeDesktopPrefix} {formatPrice(200, currency)}
                 </span>
               </span>
 
@@ -282,9 +299,9 @@ export function Header({
             </div>
           ) : (
             <p className="text-[9px] sm:text-[10px] tracking-[0.08em] sm:tracking-[0.18em] uppercase text-[#c89849] truncate pr-7 sm:pr-8 font-medium text-center">
-              Complimentary Discovery Trio with all orders over {formatPrice(200, currency)}
+              {announcementText.innerPrefix} {formatPrice(200, currency)}
               <span className="text-[#9f9282] mx-2 sm:mx-2.5">|</span>
-              Worldwide Express Delivery
+              {announcementText.innerSuffix}
             </p>
           )}
           <button
@@ -400,7 +417,7 @@ export function Header({
                     <p className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.2em] text-[#efb75a]">
                       By Olfactory Family
                     </p>
-                    {OLFACTORY_FAMILIES.map((family) => (
+                    {familyList.map((family) => (
                       <button
                         key={family}
                         type="button"
@@ -926,7 +943,7 @@ export function Header({
                       {item.label}
                     </button>
                   ))}
-                  {OLFACTORY_FAMILIES.map((family) => (
+                  {familyList.map((family) => (
                     <button
                       key={family}
                       type="button"
